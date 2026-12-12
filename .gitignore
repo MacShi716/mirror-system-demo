@@ -1,0 +1,3 @@
+qa/shots/
+qa/results-*.json
+qa/*.log

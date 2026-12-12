@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>纯粹镜像系统 · 概念交互原型</title>
+<meta name="description" content="纯粹镜像系统概念交互原型：镜子里的操作同步到现实，并能同步到不同设备。非真实硬件控制，具体产品范围与收费待定。">
+<style>
+:root{--bg:#e9eef2;--ink:#18202b;--ink2:#4d5a69;--card:rgba(255,255,255,.78);--line:rgba(24,32,43,.12);--acc:#1aa6c9;--acc2:#ff9d3c;--sw:#f1efe9;--swk:#fffdf8}
+body.night{--bg:#070b16;--ink:#e8eef7;--ink2:#9aa8bc;--card:rgba(14,20,36,.78);--line:rgba(255,255,255,.12);--acc:#66e0ff;--acc2:#ffb454;--sw:#05070d;--swk:#4a5170}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC","WenQuanYi Micro Hei",sans-serif;transition:background .5s,color .5s}
+#stage{position:fixed;inset:0}
+canvas{display:block;width:100%;height:100%;touch-action:none;outline:none}
+.top{position:fixed;left:0;right:0;top:0;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:max(10px,env(safe-area-inset-top)) 14px 10px;pointer-events:none;z-index:5}
+.brand{display:flex;flex-direction:column;gap:5px;pointer-events:auto}
+.brand b{font-size:18px;letter-spacing:.12em}
+.badge{display:inline-block;font-size:12px;line-height:1;padding:5px 9px;border-radius:99px;background:var(--acc2);color:#2a1700;font-weight:700;width:max-content;max-width:100%}
+.dn{position:relative;width:76px;height:40px;flex:none;pointer-events:auto;cursor:pointer;display:block}
+.dn input{position:absolute;inset:0;opacity:0;margin:0;cursor:pointer;z-index:2}
+.dn .tr{position:absolute;inset:0;border-radius:14px;background:var(--sw);box-shadow:inset 0 2px 6px rgba(0,0,0,.35),0 1px 0 rgba(255,255,255,.4);transition:background .4s}
+.dn .kn{position:absolute;top:4px;left:4px;width:32px;height:32px;border-radius:10px;background:var(--swk);display:grid;place-items:center;transition:transform .35s cubic-bezier(.3,1.3,.5,1),background .4s,box-shadow .4s;box-shadow:0 0 0 1.5px rgba(120,130,255,.9),0 0 14px rgba(120,130,255,.7)}
+.dn input:checked~.kn{transform:translateX(36px);box-shadow:0 0 0 1.5px rgba(255,170,40,.95),0 0 14px rgba(255,170,40,.7)}
+.dn input:focus-visible~.tr{outline:2px solid var(--acc);outline-offset:2px}
+.kn svg{width:20px;height:20px;position:absolute;transition:opacity .3s,transform .4s}
+.kn .moon{color:#fff;opacity:1}.kn .sun{color:#c97800;opacity:0;transform:rotate(-60deg)}
+.dn input:checked~.kn .moon{opacity:0;transform:rotate(60deg)}
+.dn input:checked~.kn .sun{opacity:1;transform:none}
+.dn input:checked~.kn{background:#fff7e6}
+.panel{position:fixed;left:14px;bottom:max(14px,env(safe-area-inset-bottom));width:min(430px,calc(100% - 28px));background:var(--card);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:18px;padding:12px 14px;z-index:5;box-shadow:0 10px 40px rgba(0,0,0,.18)}
+#caption{min-height:2.9em;font-size:14px;line-height:1.45;margin:0 0 8px}
+#caption small{display:block;color:var(--ink2);margin-top:2px;font-size:12px}
+.steps{display:flex;gap:6px;margin:0 0 8px}
+.steps i{flex:1;height:4px;border-radius:3px;background:var(--line);transition:background .3s}
+.steps i.on{background:var(--acc)}
+.row{display:flex;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap}
+.lab{font-size:12px;color:var(--ink2);min-width:3.4em}
+.chip,.q{font:inherit;font-size:13px;border:1px solid var(--line);background:transparent;color:var(--ink);border-radius:99px;padding:7px 12px;cursor:pointer;min-height:34px;transition:background .2s,border-color .2s,color .2s}
+.chip[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:#04202a;font-weight:700}
+.q:hover,.chip:hover{border-color:var(--acc)}
+.q:active{transform:scale(.96)}
+.chip:focus-visible,.q:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.note{margin:8px 0 0;font-size:11px;line-height:1.4;color:var(--ink2)}
+.tools{position:fixed;right:14px;top:62px;z-index:5;display:flex;flex-direction:column;gap:8px}
+.tools button{font:inherit;font-size:12px;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:12px;padding:8px 10px;cursor:pointer;backdrop-filter:blur(10px)}
+#loading{position:fixed;inset:0;z-index:20;display:grid;place-items:center;background:#070b16;color:#cfe9f2;transition:opacity .7s;text-align:center}
+#loading.hide{opacity:0;pointer-events:none}
+#loading .m{width:84px;height:110px;border-radius:14px;border:3px solid #66e0ff;box-shadow:0 0 30px #66e0ff88,inset 0 0 30px #66e0ff55;margin:0 auto 18px;animation:pl 1.6s ease-in-out infinite}
+@keyframes pl{50%{box-shadow:0 0 50px #66e0ffcc,inset 0 0 40px #66e0ff99}}
+#loading p{margin:4px 0;letter-spacing:.1em;font-size:14px}#loading small{color:#7e93a8}
+#fail{display:none;position:fixed;inset:0;z-index:30;background:var(--bg);padding:40px 24px;text-align:center}
+@media (max-width:640px){
+ .panel{left:8px;right:8px;width:auto;padding:10px 12px;border-radius:16px}
+ #caption{font-size:13px;min-height:2.8em}
+ .row{margin-top:6px}.q,.chip{padding:6px 10px;font-size:12.5px;min-height:32px}
+ .note{display:none}
+ .tools{top:auto;bottom:calc(190px + env(safe-area-inset-bottom));right:8px}
+ .brand b{font-size:16px}.badge{font-size:11px}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+.top{align-items:flex-start}
+.brand{max-width:calc(100% - 96px)}
+.badge{white-space:normal;line-height:1.35}
+.tools{top:66px}
+.tools .vlab{font-size:11px;color:var(--ink2);text-align:center}
+.tools button[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:#04202a;font-weight:700}
+.panel{max-height:calc(100% - 120px);overflow:auto;overscroll-behavior:contain}
+.tabs{display:flex;gap:4px;margin:0 0 6px;border-bottom:1px solid var(--line)}
+.tabs button{flex:1;font:inherit;font-size:13px;background:transparent;border:0;border-bottom:2px solid transparent;color:var(--ink2);padding:7px 4px;cursor:pointer;min-height:34px}
+.tabs button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--acc);font-weight:700}
+.tabs button:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}
+[hidden]{display:none!important}
+.dim{display:flex;align-items:center;gap:8px;flex:1;min-width:0}
+.dim input{flex:1;min-width:0;accent-color:var(--acc)}
+.dim output{font-size:12px;color:var(--ink2);min-width:2.8em;text-align:right}
+.scn{display:grid;gap:6px}
+.scn button{font:inherit;text-align:left;border:1px solid var(--line);background:transparent;color:var(--ink);border-radius:12px;padding:8px 10px;cursor:pointer}
+.scn button b{display:block;font-size:13.5px}.scn button span{display:block;font-size:12px;color:var(--ink2);margin-top:2px;line-height:1.4}
+.scn button[aria-pressed=true]{border-color:var(--acc);box-shadow:inset 0 0 0 1px var(--acc)}
+.tag{display:inline-block;font-size:11px;padding:3px 8px;border-radius:99px;border:1px dashed var(--acc2);color:var(--ink2);margin:6px 0 0}
+.seg{display:flex;gap:4px;background:var(--line);padding:3px;border-radius:12px}
+.seg button{flex:1;font:inherit;font-size:12.5px;border:0;border-radius:9px;background:transparent;color:var(--ink);padding:7px 4px;cursor:pointer;min-height:32px}
+.seg button[aria-pressed=true]{background:var(--card);font-weight:700;box-shadow:0 1px 4px rgba(0,0,0,.15)}
+.cmp{margin:8px 0 0;font-size:12.5px;line-height:1.5}
+.cmp dt{color:var(--ink2);font-size:11.5px;margin-top:4px}.cmp dd{margin:0}
+.acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.guide{margin:0;padding:0;list-style:none;display:grid;gap:6px}
+.guide button{font:inherit;font-size:13px;text-align:left;width:100%;border:1px solid var(--line);background:transparent;color:var(--ink);border-radius:12px;padding:8px 10px;cursor:pointer;display:flex;gap:8px;align-items:flex-start}
+.guide em{font-style:normal;flex:none;width:20px;height:20px;border-radius:50%;background:var(--acc);color:#04202a;font-size:12px;font-weight:700;display:grid;place-items:center}
+.sheet{position:fixed;inset:0;z-index:15;background:rgba(0,0,0,.45);display:grid;place-items:center;padding:16px}
+.sheet .box{background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:18px;width:min(920px,100%);max-height:100%;overflow:auto;padding:16px}
+.sheet h2{margin:0 0 4px;font-size:17px}.sheet .sub{margin:0 0 12px;font-size:12px;color:var(--ink2)}
+.cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.card{border:1px solid var(--line);border-radius:14px;padding:10px 12px;background:var(--card)}
+.card.on{border-color:var(--acc);box-shadow:inset 0 0 0 1px var(--acc)}
+.card h3{margin:0 0 6px;font-size:14.5px}
+.card dl{margin:0;font-size:12.5px;line-height:1.5}.card dt{color:var(--ink2);font-size:11.5px;margin-top:6px}.card dd{margin:0}
+.sheet .close{float:right;font:inherit;font-size:13px;border:1px solid var(--line);background:transparent;color:var(--ink);border-radius:99px;padding:6px 12px;cursor:pointer}
+@media (max-width:640px){
+ .tools{top:70px;bottom:auto;right:8px;gap:6px}.tools button{padding:6px 8px;font-size:11.5px}
+ .panel{max-height:50%}
+ .cards{grid-template-columns:1fr}
+ .brand{max-width:calc(100% - 92px)}
+}
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="c" aria-label="镜像系统 3D 概念演示场景，可拖动旋转视角，点击镜子里的物体"></canvas></div>
+
+<header class="top">
+  <div class="brand"><b>纯粹镜像系统</b><span class="badge">概念交互原型（非真实硬件控制，具体产品范围与收费待定）</span></div>
+  <label class="dn" title="日间 / 夜间"><input id="dn" type="checkbox" role="switch" aria-label="日间夜间切换" checked>
+    <span class="tr"></span>
+    <span class="kn">
+      <svg class="moon" viewBox="0 0 24 24" fill="currentColor"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z"/></svg>
+      <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="4.2" fill="currentColor"/><path d="M12 2.5v2.4M12 19.1v2.4M2.5 12h2.4M19.1 12h2.4M5.3 5.3 7 7M17 17l1.7 1.7M5.3 18.7 7 17M17 7l1.7-1.7"/></svg>
+    </span></label>
+</header>
+
+<nav class="tools" aria-label="视角">
+  <span class="vlab">视角</span>
+  <button type="button" data-view="home" aria-pressed="true">全景</button>
+  <button type="button" data-view="mirror" aria-pressed="false">镜子</button>
+  <button type="button" data-view="real" aria-pressed="false">现实</button>
+  <button id="reset" type="button">重置</button>
+</nav>
+
+<section class="panel" aria-label="操作面板">
+  <p id="caption" aria-live="polite">点镜子里的物体：镜中先动，光脉冲传出镜面，现实里的同一个物体再跟着动。</p>
+  <div class="steps" aria-hidden="true"><i></i><i></i><i></i></div>
+  <div class="tabs" role="tablist">
+    <button role="tab" type="button" data-tab="op" aria-selected="true">操作</button>
+    <button role="tab" type="button" data-tab="scene" aria-selected="false">场景</button>
+    <button role="tab" type="button" data-tab="cmp" aria-selected="false">对比</button>
+    <button role="tab" type="button" data-tab="guide" aria-selected="false">说明</button>
+  </div>
+
+  <div class="pane" data-pane="op" role="tabpanel">
+    <div class="row"><span class="lab">镜中物体</span>
+      <button class="q" data-q="lamp" type="button">台灯</button><button class="q" data-q="curtain" type="button">窗帘</button><button class="q" data-q="ac" type="button">空调</button><button class="q" data-q="phone" type="button">手机</button><button class="q" data-q="laptop" type="button">电脑</button><button class="q" data-q="tablet" type="button">平板</button><button class="q" data-q="speaker" type="button">音箱</button>
+    </div>
+    <div class="row"><span class="lab">台灯亮度</span>
+      <div class="dim"><input id="dim" type="range" min="0" max="100" step="10" value="0" aria-label="镜中台灯亮度"><output id="dimv" for="dim">0%</output></div>
+    </div>
+    <div class="row"><span class="lab">同步到</span>
+      <button class="chip" data-dev="phone" aria-pressed="true" type="button">手机</button>
+      <button class="chip" data-dev="laptop" aria-pressed="true" type="button">电脑</button>
+      <button class="chip" data-dev="tablet" aria-pressed="true" type="button">平板</button>
+    </div>
+    <p class="note">设备屏幕只用光和涟漪表示状态变化，不是真实应用界面，也不是投屏。</p>
+  </div>
+
+  <div class="pane" data-pane="scene" role="tabpanel" hidden>
+    <div class="scn">
+      <button type="button" data-scn="home" aria-pressed="false"><b>智能家居镜控</b><span>在镜子里开空调、开灯、合上窗帘，现实里的家同步执行，手机收到状态。</span></button>
+      <button type="button" data-scn="work" aria-pressed="false"><b>跨设备协同工作台</b><span>在镜子里点一下电脑、平板、手机，三台设备在同一位置同步响应。</span></button>
+      <button type="button" data-scn="remote" aria-pressed="false"><b>远程空间同步</b><span>把镜子另一端当成远处的房间：那边开灯、放音乐、拉开窗帘，这边同步。</span></button>
+    </div>
+    <span class="tag">概念示意（未上线收费，具体方案以确认稿为准）</span>
+  </div>
+
+  <div class="pane" data-pane="cmp" role="tabpanel" hidden>
+    <div class="seg" role="group" aria-label="选择对比对象">
+      <button type="button" data-cmp="mirror" aria-pressed="true">纯粹镜像系统</button>
+      <button type="button" data-cmp="cast" aria-pressed="false">普通投屏</button>
+      <button type="button" data-cmp="site" aria-pressed="false">网站国内镜像</button>
+    </div>
+    <dl class="cmp" id="cmpCard"></dl>
+    <div class="acts"><button class="q" id="cmpDemo" type="button">在场景里演示</button><button class="q" id="cmpOpen" type="button">看完整对比</button></div>
+  </div>
+
+  <div class="pane" data-pane="guide" role="tabpanel" hidden>
+    <ol class="guide">
+      <li><button type="button" data-guide="1"><em>1</em><span>拖动画面转视角；右上角可切到「镜子」或「现实」视角。</span></button></li>
+      <li><button type="button" data-guide="2"><em>2</em><span>点镜子里的台灯（或「操作」里的按钮），看光脉冲把操作送到现实。</span></button></li>
+      <li><button type="button" data-guide="3"><em>3</em><span>在「同步到」里选手机、电脑、平板，决定哪些设备跟着同步。</span></button></li>
+      <li><button type="button" data-guide="4"><em>4</em><span>打开「场景」，看三种可能的用法。</span></button></li>
+    </ol>
+    <p class="note">这是概念交互原型：不连接任何真实硬件，不收集数据，也没有收费。</p>
+  </div>
+</section>
+
+<div class="sheet" id="cmpSheet" hidden role="dialog" aria-modal="true" aria-labelledby="cmpTitle">
+  <div class="box">
+    <button class="close" id="cmpClose" type="button">关闭</button>
+    <h2 id="cmpTitle">三者有什么不同</h2>
+    <p class="sub">纯粹镜像系统部分为概念说明，具体产品范围待定。</p>
+    <div class="cards" id="cmpCards"></div>
+  </div>
+</div>
+
+<div id="loading"><div><div class="m"></div><p>纯粹镜像系统 · 概念交互原型</p><small>正在加载 3D 场景…</small></div></div>
+<div id="fail"><h2>你的浏览器暂时无法显示 3D 场景</h2><p>需要支持 WebGL 的浏览器。这是概念交互原型，不控制真实硬件。</p></div>
+<script type="module" src="./app.js"></script>
+</body>
+</html>
