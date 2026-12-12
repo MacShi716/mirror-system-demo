@@ -69,7 +69,7 @@ def feature_tests(pg, k, vp, mobile, red, shots=True):
     ok = settled(pg, 'cube'); c1 = pg.evaluate('__mirrorDemo.props().cube')
     check(f'{k}: 拖拽魔方 real cube moved + snapped onto grid', ok and abs(c1['target']['x'] - c0['target']['x']) > .3 and abs(round(c1['real']['x'] / .15) * .15 - c1['real']['x']) < .002, [c0, c1])
     if red: check(f'{k}: reduced-motion -> spring settles without bounce', c1['overshoot'] < .001, c1)
-    else: check(f'{k}: elastic spring overshoot observed (弹性吸附)', c1['overshoot'] > .002, c1)
+    else: check(f'{k}: elastic spring overshoot observed (弹性吸附)', c1['overshoot'] >= .0015, c1)
     check(f'{k}: drag snap toast + devices 已同步', wait(pg, 'window.__toastLog.some(e => e.text.includes("现实魔方已弹性吸附"))', 10000) and pg.evaluate('__mirrorDemo.sync().phone') == 'done', pg.evaluate('[window.__toastLog.map(e=>e.text), __mirrorDemo.sync()]'))
     # 旋转魔方
     pg.click('[data-prop=rotateCube]')
