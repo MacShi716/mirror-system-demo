@@ -24,6 +24,8 @@ def wait(pg, js, t=40000):
     try: pg.wait_for_function(js, timeout=t); return True
     except Exception as e: return False
 
+TOAST_OBS = """(() => { window.__toastLog = []; const t = document.querySelector('#toast'); const rec = () => { if (t.classList.contains('show') && t.textContent) { const b = t.getBoundingClientRect(); window.__toastLog.push({ text: t.textContent, rect: [b.left, b.top, b.right, b.bottom] }); } }; new MutationObserver(rec).observe(t, { attributes: true, childList: true, characterData: true, subtree: true }); })()"""
+
 def scn_notice(pg, k, sid, want_night):
     before = pg.evaluate('__mirrorDemo.night()')
     r = pg.evaluate('(() => { document.querySelector("[data-scn=' + sid + ']").click(); const t = document.querySelector("#toast"); return { toast: t.textContent, shown: t.classList.contains("show"), cap: document.querySelector("#caption").innerText }; })()')
@@ -97,7 +99,7 @@ with sync_playwright() as p:
         check(f'{k}: selected device (phone) syncs', wait(pg, '__mirrorDemo.state().phone.real'), pg.evaluate('__mirrorDemo.state().phone'))
         wait(pg, '!__mirrorDemo.busy()', 20000)
         # ---- interaction feedback: status indicator, toast, rings, beam ----
-        wait(pg, '!__mirrorDemo.busy()', 20000); pg.evaluate('window.__timeScale = 1'); st0 = pg.evaluate('__mirrorDemo.stats()')
+        pg.evaluate(TOAST_OBS); wait(pg, '!__mirrorDemo.busy()', 20000); pg.evaluate('window.__timeScale = 1'); st0 = pg.evaluate('__mirrorDemo.stats()')
         r = pg.evaluate('''(() => { document.querySelector('.q[data-q=lamp]').click(); const pills = Object.fromEntries([...document.querySelectorAll('.pill')].map(p => [p.dataset.pill, [p.dataset.st, p.querySelector('b').textContent]])); return { sync: __mirrorDemo.sync(), pills, pulse: document.querySelector('.chip[data-dev=phone]').classList.contains('pulse'), stats: __mirrorDemo.stats() }; })()''')
         check(f'{k}: sync indicator immediate (selected=同步中, unselected=已跳过)', r['sync'] == {'phone': 'syncing', 'laptop': 'syncing', 'tablet': 'skip'} and r['pills']['phone'] == ['syncing', '同步中'] and r['pills']['tablet'] == ['skip', '已跳过'], r)
         check(f'{k}: device chip pulse class on sync', r['pulse'])
@@ -108,11 +110,11 @@ with sync_playwright() as p:
         pg.screenshot(path=os.path.join(SHOTS, f'{k}-9-feedback-done-toast.png'))
         check(f'{k}: unselected device stays 已跳过', pg.evaluate('__mirrorDemo.sync().tablet') == 'skip' and pg.inner_text('.pill[data-pill=tablet] b') == '已跳过', pg.evaluate('__mirrorDemo.sync()'))
         check(f'{k}: real-side highlight ring spawned', pg.evaluate('__mirrorDemo.stats().ringReal') > st0['ringReal'], pg.evaluate('__mirrorDemo.stats()'))
-        tt = wait(pg, 'document.querySelector("#toast").classList.contains("show") && document.querySelector("#toast").textContent.includes("现实台灯已同步")', 15000)
-        ttxt = pg.inner_text('#toast')
+        tt = wait(pg, 'window.__toastLog.some(e => e.text.includes("现实台灯已同步"))', 15000)
+        ent = pg.evaluate('window.__toastLog.find(e => e.text.includes("现实台灯已同步")) || null'); ttxt = ent['text'] if ent else ''
         check(f'{k}: toast content accurate', tt and '镜中台灯' in ttxt and '手机、电脑' in ttxt and '平板' not in ttxt, ttxt)
         check(f'{k}: toast is aria-live polite status', pg.get_attribute('#toast', 'aria-live') == 'polite' and pg.get_attribute('#toast', 'role') == 'status')
-        tb = pg.evaluate('''(() => { const r = (s) => { const b = document.querySelector(s).getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom]; }; return { toast: r('#toast'), brand: r('.brand'), dn: r('.dn'), tools: r('.tools'), panel: r('.panel') }; })()''')
+        tb = pg.evaluate('''(() => { const r = (s) => { const b = document.querySelector(s).getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom]; }; return { brand: r('.brand'), dn: r('.dn'), tools: r('.tools'), panel: r('.panel') }; })()'''); tb['toast'] = ent['rect'] if ent else [0, 0, 9999, 9999]
         ov_t = [x for x in ('brand', 'dn', 'tools', 'panel') if not (tb['toast'][2] <= tb[x][0] or tb[x][2] <= tb['toast'][0] or tb['toast'][3] <= tb[x][1] or tb[x][3] <= tb['toast'][1])]
         check(f'{k}: toast does not overlap controls / stays on screen', not ov_t and tb['toast'][0] >= 0 and tb['toast'][2] <= vp['width'] and tb['toast'][1] >= 0, tb)
         check(f'{k}: toast auto-dismisses', wait(pg, '!document.querySelector("#toast").classList.contains("show")', 9000))
@@ -215,15 +217,16 @@ with sync_playwright() as p:
         s = pg.evaluate('__mirrorDemo.sample()'); check(f'{k}: WebGL canvas non-empty', s['colors'] >= 8 and 8 < s['avg'] < 250, s)
         pg.click('[data-tab=cmp]'); check(f'{k}: tab switch is instant, no animation', pg.evaluate('getComputedStyle(document.querySelector("[data-pane=cmp]")).animationName') == 'none' and pg.is_visible('[data-pane=cmp]'))
         pg.click('[data-tab=op]')
-        pg.click('.chip[data-dev=tablet]')
+        pg.click('.chip[data-dev=tablet]'); pg.evaluate(TOAST_OBS)
         r = pg.evaluate('''(() => { document.querySelector('.q[data-q=curtain]').click(); const t = __mirrorDemo.sync(); return { sync: t, pill: document.querySelector('.pill[data-pill=phone] b').textContent, skip: document.querySelector('.pill[data-pill=tablet] b').textContent, stats: __mirrorDemo.stats() }; })()''')
         check(f'{k}: sync status updates immediately', r['sync'] == {'phone': 'syncing', 'laptop': 'syncing', 'tablet': 'skip'} and r['pill'] == '同步中' and r['skip'] == '已跳过', r)
         check(f'{k}: mirror ripple highlight still spawned', r['stats']['ringMirror'] >= 1, r)
         check(f'{k}: devices reach 已同步', wait(pg, '__mirrorDemo.sync().phone === "done" && __mirrorDemo.sync().laptop === "done"', 30000), pg.evaluate('__mirrorDemo.sync()'))
         check(f'{k}: real object follows (curtain open)', wait(pg, '__mirrorDemo.state().curtain.real', 20000))
-        tt = wait(pg, 'document.querySelector("#toast").classList.contains("show") && document.querySelector("#toast").textContent.includes("现实窗帘已同步")', 15000)
-        check(f'{k}: toast still shown', tt, pg.inner_text('#toast'))
-        tb = pg.evaluate('''(() => { const r = (s) => { const b = document.querySelector(s).getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom]; }; return { toast: r('#toast'), brand: r('.brand'), dn: r('.dn'), tools: r('.tools'), panel: r('.panel') }; })()''')
+        tt = wait(pg, 'window.__toastLog.some(e => e.text.includes("现实窗帘已同步"))', 15000)
+        ent = pg.evaluate('window.__toastLog.find(e => e.text.includes("现实窗帘已同步")) || null')
+        check(f'{k}: toast still shown', tt, ent)
+        tb = pg.evaluate('''(() => { const r = (s) => { const b = document.querySelector(s).getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom]; }; return { brand: r('.brand'), dn: r('.dn'), tools: r('.tools'), panel: r('.panel') }; })()'''); tb['toast'] = ent['rect'] if ent else [0, 0, 9999, 9999]
         ov_t = [x for x in ('brand', 'dn', 'tools', 'panel') if not (tb['toast'][2] <= tb[x][0] or tb[x][2] <= tb['toast'][0] or tb['toast'][3] <= tb[x][1] or tb[x][3] <= tb['toast'][1])]
         check(f'{k}: toast does not overlap controls', not ov_t, tb)
         pg.screenshot(path=os.path.join(SHOTS, f'{k}-1-feedback.png'))
