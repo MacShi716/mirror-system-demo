@@ -119,6 +119,25 @@ def feature_tests(pg, k, vp, mobile, red, shots=True):
     check(f'{k}: all feature toasts avoid view buttons / controls ({len(tl)} seen)', not bad_t and all(e['rect'][0] >= 0 and e['rect'][2] <= vp['width'] for e in tl), bad_t[:5])
     pg.click('[data-tab=op]'); pg.evaluate('window.__timeScale = 4'); wait(pg, '!__mirrorDemo.busy()', 30000)
 
+CONTRAST_JS = """(sel) => { const P = (c) => { const m = c.match(/[\\d.]+/g).map(Number); return [m[0], m[1], m[2], m.length > 3 ? m[3] : 1]; };
+  const L = (c) => { const f = (v) => { v /= 255; return v <= .03928 ? v / 12.92 : Math.pow((v + .055) / 1.055, 2.4); }; return .2126 * f(c[0]) + .7152 * f(c[1]) + .0722 * f(c[2]); };
+  const over = (fg, bg) => [0, 1, 2].map(i => fg[i] * fg[3] + bg[i] * (1 - fg[3]));
+  const e = document.querySelector(sel[0]), bgEl = document.querySelector(sel[1]); const fg = P(getComputedStyle(e).color); const bg = P(getComputedStyle(bgEl).backgroundColor);
+  const backs = sel[2] ? [[255, 255, 255]] : [[255, 255, 255], [0, 0, 0], [128, 128, 128]];
+  let min = 99; for (const B of backs) { const b = over(bg, B); const t = over(fg, b); const l1 = L(t), l2 = L(b); min = Math.min(min, (Math.max(l1, l2) + .05) / (Math.min(l1, l2) + .05)); } return +min.toFixed(2); }"""
+def a11y_tests(pg, k, vp, mobile):
+    for nm, sel in (('视角 label', ['.tools .vlab', '.tools .vlab']), ('brand title', ['.brand b', '.brand'])):
+        c = pg.evaluate(CONTRAST_JS, sel)
+        check(f'{k}: a11y {nm} contrast >= 4.5 on its capsule (worst case over white/black/gray scene) = {c}', c >= 4.5, c)
+    st = pg.evaluate('(() => { const p = document.querySelector(".pill[data-pill=phone]"); const o = p.dataset.st; p.dataset.st = "syncing"; const c = getComputedStyle(p.querySelector("b")).color; return [o, c]; })()')
+    c = pg.evaluate(CONTRAST_JS, ['.pill[data-pill=phone] b', '.panel', True])
+    pg.evaluate(f'document.querySelector(".pill[data-pill=phone]").dataset.st = "{st[0]}"')
+    night = pg.evaluate('__mirrorDemo.night()')
+    check(f'{k}: a11y 同步中 text contrast on panel card >= 4.5 = {c} ({st[1]})', c >= 4.5 and (night or st[1] == 'rgb(180, 83, 9)'), [c, st])
+    pg.click('[data-tab=op]')
+    h = pg.evaluate('document.querySelector("#dim").getBoundingClientRect().height')
+    check(f'{k}: a11y #dim slider touch target height >= 24px = {h}', h >= 24, h)
+
 EXTRA = (('clock', '摆钟'), ('plant', '盆栽'), ('prism', '棱镜'))
 def v31_tests(pg, k, vp, mobile, red, shots=True):
     pg.evaluate(TOAST_OBS); pg.evaluate('window.__timeScale = 3')
@@ -213,8 +232,8 @@ def v31_tests(pg, k, vp, mobile, red, shots=True):
     pg.click('[data-speed="0.5"]'); rc = pg.evaluate('__mirrorDemo.recorder()')
     check(f'{k}: 0.5× 慢动作 switch (badge + toast + sim slowed)', rc['speed'] == .5 and rc['simScale'] == .5 and '0.5× 慢动作' in pg.inner_text('#recTxt') and '0.5× 慢动作' in pg.inner_text('#toast'), [rc, pg.inner_text('#recTxt')])
     if shots: pg.screenshot(path=os.path.join(SHOTS, f'{k}-20-playback-slow.png'))
-    t1 = pg.evaluate('__mirrorDemo.recorder().playT'); pg.wait_for_timeout(1200); t2 = pg.evaluate('__mirrorDemo.recorder()')
-    check(f'{k}: timeline progresses at 0.5×', t2['playT'] > t1 or t2['loops'] >= 1, [t1, t2])
+    t1 = pg.evaluate('__mirrorDemo.recorder().playT'); okp = wait(pg, f'__mirrorDemo.recorder().playT > {t1} + .05 || __mirrorDemo.recorder().loops >= 1', 20000); t2 = pg.evaluate('__mirrorDemo.recorder()')
+    check(f'{k}: timeline progresses at 0.5×', okp, [t1, t2])
     ok = wait(pg, '__mirrorDemo.recorder().loops >= 1', 120000); rc = pg.evaluate('__mirrorDemo.recorder()')
     check(f'{k}: playback loops cleanly (restart from recorded start)', ok and rc['playing'] and rc['playT'] < rc['dur'], rc)
     pg.click('[data-speed="1"]'); check(f'{k}: back to 1× toast', '1× 正常' in pg.inner_text('#toast') and pg.evaluate('__mirrorDemo.recorder().simScale') == 1)
@@ -269,6 +288,7 @@ with sync_playwright() as p:
         offscreen = [n for n, bx in boxes.items() if bx[0] < 0 or bx[2] > vp['width'] + .5 or bx[3] > vp['height'] + .5]
         check(f'{k}: UI blocks do not overlap / stay on screen', not clashes and not offscreen, {'clash': clashes, 'off': offscreen, 'boxes': boxes})
         pg.screenshot(path=os.path.join(SHOTS, f'{k}-1-initial.png'))
+        a11y_tests(pg, k, vp, mobile)
         # direct click on an object INSIDE the mirror (true raycast through the mirror)
         pos = pg.evaluate('__mirrorDemo.mirrorScreenPos("speaker")')
         if not mobile:
@@ -418,6 +438,7 @@ with sync_playwright() as p:
         cs = pg.evaluate('[".chip", ".tabs button", ".toast", ".pill"].map(s => [getComputedStyle(document.querySelector(s)).transitionDuration, getComputedStyle(document.querySelector(s)).animationName])')
         check(f'{k}: CSS transitions/animations disabled', all(set(x[0].split(', ')) == {'0s'} and x[1] == 'none' for x in cs), cs)
         s = pg.evaluate('__mirrorDemo.sample()'); check(f'{k}: WebGL canvas non-empty', s['colors'] >= 8 and 8 < s['avg'] < 250, s)
+        a11y_tests(pg, k, vp, mobile)
         pg.click('[data-tab=cmp]'); check(f'{k}: tab switch is instant, no animation', pg.evaluate('getComputedStyle(document.querySelector("[data-pane=cmp]")).animationName') == 'none' and pg.is_visible('[data-pane=cmp]'))
         pg.click('[data-tab=op]')
         pg.click('.chip[data-dev=tablet]'); pg.evaluate(TOAST_OBS)

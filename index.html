@@ -167,6 +167,15 @@ canvas{display:block;width:100%;height:100%;touch-action:none;outline:none}
 .seg.spd{flex:none}.seg.spd button{flex:none;padding:6px 10px}
 .rinfo{margin:8px 0 0;font-size:12px;color:var(--ink2);line-height:1.45}
 @media (max-width:640px){.recbar{font-size:12px;gap:6px}.tabs{gap:2px}.tabs button{font-size:12px;padding:7px 1px}}
+/* ---- a11y contrast / touch-target fixes (v3.1.1) ---- */
+:root{--capbg:rgba(255,255,255,.9);--capline:rgba(24,32,43,.14)}
+body.night{--capbg:rgba(8,12,24,.88);--capline:rgba(255,255,255,.16)}
+.brand{background:var(--capbg);border:1px solid var(--capline);border-radius:14px;padding:6px 10px 7px;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);box-shadow:0 4px 16px rgba(0,0,0,.12)}
+.brand b{color:var(--ink)}
+.tools .vlab{align-self:center;background:var(--capbg);border:1px solid var(--capline);border-radius:99px;padding:3px 9px;color:var(--ink);font-weight:600;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+body:not(.night) .pill[data-st=syncing] b{color:#b45309}
+.dim input{height:28px;margin:0;padding:0;cursor:pointer}
+@media (max-width:640px){.brand{padding:5px 8px 6px;gap:4px}.toast{top:100px}}
 </style>
 </head>
 <body>
