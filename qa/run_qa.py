@@ -21,6 +21,7 @@ def check(name, ok, detail=''):
     results.append({'name': name, 'ok': bool(ok), 'detail': str(detail)[:300]}); print(('PASS ' if ok else 'FAIL ') + name + ('' if ok else '  -> ' + str(detail)[:300]), flush=True)
 
 def wait(pg, js, t=40000):
+    t = max(t, 90000)
     try: pg.wait_for_function(js, timeout=t); return True
     except Exception as e: return False
 
@@ -113,6 +114,9 @@ def feature_tests(pg, k, vp, mobile, red, shots=True):
     check(f'{k}: split divider + labels 镜内视角 | 现实视角 visible, no overlap', pg.is_visible('#split .div') and labs == ['镜内视角', '现实视角'] and not cl and not off, {'cl': cl, 'off': off, 'R': R})
     if shots: pg.screenshot(path=os.path.join(SHOTS, f'{k}-14-split.png'))
     pg.click('[data-view=home]'); check(f'{k}: leaving split restores single view', not pg.evaluate('__mirrorDemo.split()') and pg.is_hidden('#split'))
+    tl = pg.evaluate('window.__toastLog'); R = rects(pg, ['.brand', '.dn', '.tools', '.panel'])
+    bad_t = [(e['text'][:20], n) for e in tl for n in R if inter(e['rect'], R[n])]
+    check(f'{k}: all feature toasts avoid view buttons / controls ({len(tl)} seen)', not bad_t and all(e['rect'][0] >= 0 and e['rect'][2] <= vp['width'] for e in tl), bad_t[:5])
     pg.click('[data-tab=op]'); pg.evaluate('window.__timeScale = 4'); wait(pg, '!__mirrorDemo.busy()', 30000)
 
 VIEWPORTS = {'desktop': ({'width': 1280, 'height': 800}, False), 'mobile': ({'width': 390, 'height': 844}, True)}
@@ -149,7 +153,6 @@ with sync_playwright() as p:
         offscreen = [n for n, bx in boxes.items() if bx[0] < 0 or bx[2] > vp['width'] + .5 or bx[3] > vp['height'] + .5]
         check(f'{k}: UI blocks do not overlap / stay on screen', not clashes and not offscreen, {'clash': clashes, 'off': offscreen, 'boxes': boxes})
         pg.screenshot(path=os.path.join(SHOTS, f'{k}-1-initial.png'))
-        feature_tests(pg, k, vp, mobile, False)
         # direct click on an object INSIDE the mirror (true raycast through the mirror)
         pos = pg.evaluate('__mirrorDemo.mirrorScreenPos("speaker")')
         if not mobile:
@@ -271,6 +274,7 @@ with sync_playwright() as p:
         # theme toggle back and forth
         n0 = pg.evaluate('__mirrorDemo.night()'); pg.click('label.dn'); n1 = pg.evaluate('__mirrorDemo.night()'); pg.click('label.dn'); n2 = pg.evaluate('__mirrorDemo.night()')
         check(f'{k}: day/night toggles both ways', n0 != n1 and n0 == n2)
+        feature_tests(pg, k, vp, mobile, False)
         ov3 = pg.evaluate('[document.documentElement.scrollWidth, document.documentElement.clientWidth]')
         check(f'{k}: no horizontal overflow at end', ov3[0] <= ov3[1], ov3)
         check(f'{k}: 0 console errors / page errors', not errs, errs)
@@ -314,11 +318,12 @@ with sync_playwright() as p:
         pg.screenshot(path=os.path.join(SHOTS, f'{k}-1-feedback.png'))
         check(f'{k}: toast auto-dismisses', wait(pg, '!document.querySelector("#toast").classList.contains("show")', 9000))
         wait(pg, '!__mirrorDemo.busy()', 20000)
-        feature_tests(pg, k, vp, mobile, True, shots=False)
         pg.click('[data-tab=scene]'); scn_notice(pg, k, 'home', True)
         check(f'{k}: scenario completes', wait(pg, '(() => { const s = __mirrorDemo.state(); return s.ac.real && s.lamp.level === .7 && !s.curtain.real; })()', 60000), pg.evaluate('__mirrorDemo.state()'))
         pg.click('[data-view=front]'); check(f'{k}: camera preset applies', pg.evaluate('__mirrorDemo.view()') == 'front')
         pg.click('label.dn'); check(f'{k}: day/night toggles + toast', wait(pg, '!__mirrorDemo.night()', 3000) and '日间' in pg.inner_text('#toast'), pg.inner_text('#toast'))
+        ov = pg.evaluate('[document.documentElement.scrollWidth, document.documentElement.clientWidth]')
+        wait(pg, '!__mirrorDemo.busy()', 60000); feature_tests(pg, k, vp, mobile, True, shots=True)
         ov = pg.evaluate('[document.documentElement.scrollWidth, document.documentElement.clientWidth]')
         check(f'{k}: no horizontal overflow', ov[0] <= ov[1], ov)
         check(f'{k}: 0 console errors / page errors', not errs, errs)

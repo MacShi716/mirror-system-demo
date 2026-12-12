@@ -682,7 +682,7 @@ function updateProps(dt) {
     if (s.twistDelay > 0) { s.twistDelay -= dt; ga = s.rAng; }
     s.lift = damp(s.lift, s.dragging ? .06 : 0, 10, dt);
     if (reduced) { s.rx = damp(s.rx, gx, 12, dt); s.rz = damp(s.rz, gz, 12, dt); s.rAng = damp(s.rAng, ga, 12, dt); s.vx = s.vz = s.vAng = 0; }
-    else { const n = 4, h = dt / n; for (let i = 0; i < n; i++) { s.vx += (SPK * (gx - s.rx) - SPC * s.vx) * h; s.vz += (SPK * (gz - s.rz) - SPC * s.vz) * h; s.vAng += (SPK * (ga - s.rAng) - SPC * s.vAng) * h; s.rx += s.vx * h; s.rz += s.vz * h; s.rAng += s.vAng * h; } }
+    else { const n = Math.max(4, Math.ceil(dt / .012)), h = dt / n; for (let i = 0; i < n; i++) { s.vx += (SPK * (gx - s.rx) - SPC * s.vx) * h; s.vz += (SPK * (gz - s.rz) - SPC * s.vz) * h; s.vAng += (SPK * (ga - s.rAng) - SPC * s.vAng) * h; s.rx += s.vx * h; s.rz += s.vz * h; s.rAng += s.vAng * h; } }
     if (s.releasing && s.rel) { const ox = s.rx - s.tx, oz = s.rz - s.tz, oa = s.rAng - s.tAng; const L = Math.hypot(s.rel.x, s.rel.z); if (L > 1e-4) { const d = (ox * s.rel.x + oz * s.rel.z) / L; if (d < 0) s.overshoot = Math.max(s.overshoot, -d); } if (Math.abs(s.rel.a) > 1e-4 && s.twistDelay <= 0) { const d = oa * Math.sign(s.rel.a); if (d < 0) s.overshoot = Math.max(s.overshoot, -d * .1); }
       if (Math.abs(ox) < .0015 && Math.abs(oz) < .0015 && Math.abs(oa) < .003 && Math.abs(s.vx) + Math.abs(s.vz) + Math.abs(s.vAng) < .03 && !(s.twistDelay > 0) && Math.abs(s.mx - s.tx) < .003) { s.rx = s.tx; s.rz = s.tz; s.rAng = s.tAng; s.vx = s.vz = s.vAng = 0; s.releasing = false; onSettled(k); } }
     if (s.dragging || s.releasing || Math.abs(s.lift) > .001) moving = true;
@@ -725,7 +725,7 @@ addEventListener('pointerup', (e) => { if (!drag || e.pointerId !== drag.id) ret
   if (d.moved) release(d.k); else if (d.k === 'cube') { PS.cube.lastAction = 'twist'; twist('cube'); } else toast('按住拖动镜中' + PROPS[d.k].name + '，松手后现实里的同一件道具会弹性吸附', 2600); }, { capture: true });
 canvas.addEventListener('pointerdown', (e) => { tipEl.classList.remove('show'); down = { x: e.clientX, y: e.clientY, t: performance.now() }; isDragging = true; });
 addEventListener('pointerup', (e) => { isDragging = false; if (!down) return; const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y), dtm = performance.now() - down.t; down = null; if (e.target !== canvas) return;
-  if (moved < 8 && dtm < 600) { const p = pickMirror(e.clientX, e.clientY); if (p && mirror.things[p.key]) trigger(p.key, p.uv, { pt: p.pt }); } });
+  if (moved < 8) { const p = pickMirror(e.clientX, e.clientY); if (p && mirror.things[p.key]) trigger(p.key, p.uv, { pt: p.pt }); } });
 canvas.addEventListener('pointermove', (e) => { if (isDragging || drag || e.pointerType === 'touch') return; const p = pickMirror(e.clientX, e.clientY); setHover(p ? p.key : null, e); });
 canvas.addEventListener('pointerleave', () => setHover(null));
 /* ---------- UI wiring ---------- */
