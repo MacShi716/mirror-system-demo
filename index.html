@@ -176,6 +176,16 @@ body.night{--capbg:rgba(8,12,24,.88);--capline:rgba(255,255,255,.16)}
 body:not(.night) .pill[data-st=syncing] b{color:#b45309}
 .dim input{height:28px;margin:0;padding:0;cursor:pointer}
 @media (max-width:640px){.brand{padding:5px 8px 6px;gap:4px}.toast{top:100px}}
+/* ---- a11y contrast fixes (v3.1.2): opaque pills + toast ---- */
+body:not(.night) .pill{background:rgba(255,255,255,.97)}
+body.night .pill{background:rgba(10,15,28,.95)}
+body:not(.night) .pill[data-st=syncing]{background:#fff}
+body:not(.night) .pill[data-st=syncing] b{color:#7c2d12}
+body.night .pill[data-st=syncing]{background:rgb(10,15,28)}
+body:not(.night) .pill[data-st=done]{background:color-mix(in srgb,var(--acc) 14%,#fff)}
+body.night .pill[data-st=done]{background:color-mix(in srgb,var(--acc) 16%,rgb(10,15,28))}
+body:not(.night) .toast{background:rgba(255,255,255,.96);color:#0f172a}
+body.night .toast{background:rgba(12,18,32,.95);color:#f8fafc}
 </style>
 </head>
 <body>
