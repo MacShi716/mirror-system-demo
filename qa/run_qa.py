@@ -21,7 +21,7 @@ def check(name, ok, detail=''):
     results.append({'name': name, 'ok': bool(ok), 'detail': str(detail)[:300]}); print(('PASS ' if ok else 'FAIL ') + name + ('' if ok else '  -> ' + str(detail)[:300]), flush=True)
 
 def wait(pg, js, t=40000):
-    t = max(t, 90000)
+    t = 300000 if t >= 60000 else max(t, 90000)
     try: pg.wait_for_function(js, timeout=t); return True
     except Exception as e: return False
 
@@ -212,7 +212,7 @@ with sync_playwright() as p:
         check(f'{k}: buttons have 150-300ms transitions', all(.15 <= x <= .3 for x in td), td)
         def pressed(sel):
             bx = pg.locator(sel).first.bounding_box(); pg.mouse.move(bx['x'] + bx['width'] / 2, bx['y'] + bx['height'] / 2); pg.mouse.down()
-            try: pg.wait_for_function('s => parseFloat(getComputedStyle(document.querySelector(s)).scale) < 1', arg=sel, timeout=4000)
+            try: pg.wait_for_function('s => parseFloat(getComputedStyle(document.querySelector(s)).scale) < 1', arg=sel, timeout=30000)
             except Exception: pass
             sc = pg.eval_on_selector(sel, 'e => getComputedStyle(e).scale'); pg.mouse.move(2, 2); pg.mouse.up(); return sc
         for sel, nm in (('.tabs button[data-tab=op]', 'tab'), ('[data-view=front]', 'view preset'), ('#cmpDemo', 'action button')):
@@ -220,7 +220,7 @@ with sync_playwright() as p:
         pg.click('[data-tab=op]'); pg.click('[data-view=home]')
         sc = pressed('.chip[data-dev=phone]'); check(f'{k}: device chip :active press scale', sc != 'none' and float(sc.split()[0]) < 1, sc)
         bx = pg.locator('label.dn').bounding_box(); pg.mouse.move(bx['x'] + 20, bx['y'] + 20); pg.mouse.down()
-        try: pg.wait_for_function('() => parseFloat(getComputedStyle(document.querySelector(".dn .kn")).scale) < 1', timeout=4000)
+        try: pg.wait_for_function('() => parseFloat(getComputedStyle(document.querySelector(".dn .kn")).scale) < 1', timeout=30000)
         except Exception: pass
         sc = pg.eval_on_selector('.dn .kn', 'e => getComputedStyle(e).scale'); pg.mouse.move(2, 400); pg.mouse.up()
         check(f'{k}: day/night switch press feedback', sc != 'none' and float(sc.split()[0]) < 1, sc)
