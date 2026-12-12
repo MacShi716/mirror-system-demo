@@ -29,6 +29,8 @@ function radialTex(stops) {
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
 const glowTex = radialTex([[0, 'rgba(255,255,255,1)'], [.25, 'rgba(255,255,255,.55)'], [1, 'rgba(255,255,255,0)']]);
+const ringTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d'); g.lineWidth = 7; g.strokeStyle = '#fff'; g.shadowColor = 'rgba(255,255,255,.9)'; g.shadowBlur = 10; g.beginPath(); g.arc(64, 64, 48, 0, 7); g.stroke(); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; })();
+const beamTex = (() => { const c = document.createElement('canvas'); c.width = 128; c.height = 8; const g = c.getContext('2d'); const gr = g.createLinearGradient(0, 0, 128, 0); gr.addColorStop(0, 'rgba(255,255,255,0)'); gr.addColorStop(1, 'rgba(255,255,255,1)'); g.fillStyle = gr; g.fillRect(0, 0, 128, 8); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; })();
 const blobTex = radialTex([[0, 'rgba(0,0,0,.45)'], [1, 'rgba(0,0,0,0)']]);
 
 /* ---------- device screen: abstract light only (no icons / no fake UI) ---------- */
@@ -134,7 +136,7 @@ function buildWorld(isMirror) {
     const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xffc468, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false })); glow.position.y = 1.7; glow.scale.set(2.6, 2.6, 1); g.add(glow);
     const pl = new THREE.PointLight(0xffb866, 0, 9, 1.6); pl.position.set(0, 1.7, .35); g.add(pl);
     const t = { key: 'lamp', name: '台灯', group: g, state: false, level: 0, lv: 0, kick: 0,
-      apply(on, uv, level) { this.level = level != null ? level : (on ? 1 : 0); this.state = this.level > 0; this.kick = 1; },
+      apply(on, uv, level) { this.level = level != null ? level : (on ? 1 : 0); this.state = this.level > 0; this.kick = reduced ? 0 : 1; },
       update(dt) { this.lv = damp(this.lv, this.level, 9, dt); this.kick = Math.max(0, this.kick - dt * 2.2);
         shadeMat.emissiveIntensity = this.lv * 1.1; bulb.material.color.setRGB(lerp(.33, 1, this.lv), lerp(.33, .85, this.lv), lerp(.33, .5, this.lv));
         glow.material.opacity = this.lv * (night ? .8 : .35); pl.intensity = this.lv * PALETTE[night ? 'night' : 'day'].lamp * (isMirror ? .6 : 1);
@@ -154,7 +156,7 @@ function buildWorld(isMirror) {
     const mk = (s) => { const geo = new THREE.PlaneGeometry(1, 2.2, 14, 1); const p = geo.attributes.position; for (let i = 0; i < p.count; i++) p.setZ(i, Math.sin((p.getX(i) + .5) * Math.PI * 7) * .045); geo.computeVertexNormals(); const m = new THREE.Mesh(geo, cmat); m.position.set(0, -.0, .24); m.userData.s = s; g.add(m); return m; };
     const pa = mk(-1), pb = mk(1);
     const t = { key: 'curtain', name: '窗帘', group: g, state: false, o: 0, kick: 0,
-      apply(open) { this.state = open; this.kick = 1; },
+      apply(open) { this.state = open; this.kick = reduced ? 0 : 1; },
       update(dt) { this.o = damp(this.o, this.state ? 1 : 0, 4.5, dt); this.kick = Math.max(0, this.kick - dt * 2);
         const w = .62 * (1 - .68 * this.o); for (const m of [pa, pb]) { m.scale.x = w; m.position.x = m.userData.s * (.62 - w / 2); }
         const N = night; skyMat.color.setHex(PALETTE[N ? 'night' : 'day'].sky); stars.material.opacity = N ? 1 : 0; },
@@ -169,7 +171,7 @@ function buildWorld(isMirror) {
     const ledM = new THREE.MeshBasicMaterial({ color: 0x333344 }); const led = new THREE.Mesh(new THREE.CircleGeometry(.03, 12), ledM); led.position.set(.48, .06, .132); g.add(led);
     const flows = []; for (let i = 0; i < 4; i++) { const f = new THREE.Mesh(new THREE.PlaneGeometry(1.0, .07), new THREE.MeshBasicMaterial({ color: 0x8fdcff, transparent: true, opacity: 0, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false })); f.rotation.x = -.9; g.add(f); flows.push(f); }
     const t = { key: 'ac', name: '空调', group: g, state: false, lv: 0, ph: 0, kick: 0,
-      apply(on) { this.state = on; this.kick = 1; },
+      apply(on) { this.state = on; this.kick = reduced ? 0 : 1; },
       update(dt) { this.lv = damp(this.lv, this.state ? 1 : 0, 6, dt); this.ph += dt; this.kick = Math.max(0, this.kick - dt * 2.4);
         ledM.color.setRGB(.2 + .2 * this.lv, .2 + .7 * this.lv, .27 + .73 * this.lv);
         flows.forEach((f, i) => { const p = (this.ph * .6 + i / 4) % 1; f.position.set(0, -.22 - p * .85, .2 + p * .5); f.scale.x = 1 + p * .5; f.material.opacity = this.lv * (1 - p) * .6; });
@@ -184,8 +186,8 @@ function buildWorld(isMirror) {
     const g = new THREE.Group(); g.position.set(x, devY, z); desk.add(g);
     const scr = new Screen(sw, sh); screens.push(scr); const part = build(g, scr);
     const t = { key, name, group: g, screen: scr, state: false, kick: 0,
-      apply(on, uv) { this.state = on; scr.T.awake = on ? 1 : 0; if (on) scr.ripple(uv ? uv.x : .5, uv ? uv.y : .5); else scr.ripples.length = 0; this.kick = 1; },
-      tap(uv) { scr.ripple(uv ? uv.x : .5, uv ? uv.y : .5); this.kick = Math.max(this.kick, .7); },
+      apply(on, uv) { this.state = on; scr.T.awake = on ? 1 : 0; if (on) scr.ripple(uv ? uv.x : .5, uv ? uv.y : .5); else scr.ripples.length = 0; this.kick = reduced ? 0 : 1; },
+      tap(uv) { scr.ripple(uv ? uv.x : .5, uv ? uv.y : .5); this.kick = reduced ? 0 : Math.max(this.kick, .7); },
       update(dt) { this.kick = Math.max(0, this.kick - dt * 2.6); g.position.y = devY + Math.sin(this.kick * Math.PI) * .035; scr.update(dt); },
       pos() { return new THREE.Vector3(0, part.h, 0).applyMatrix4(g.matrixWorld); } };
     things[key] = t; addProxy(key, g, proxy[0], proxy[1], proxy[2], proxy[3], proxy[4], proxy[5]); return t;
@@ -212,7 +214,7 @@ function buildWorld(isMirror) {
     const wRing = new THREE.Mesh(new THREE.RingGeometry(.14, .17, 24), new THREE.MeshBasicMaterial({ color: 0x2b2e36, side: THREE.DoubleSide })); wRing.position.set(0, .34, .252); g.add(wRing);
     const rings = []; for (let i = 0; i < 3; i++) { const r = new THREE.Mesh(new THREE.RingGeometry(.9, 1, 40), new THREE.MeshBasicMaterial({ color: 0xc08cff, transparent: true, opacity: 0, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false })); r.position.set(0, .34, .28); g.add(r); rings.push(r); }
     const t = { key: 'speaker', name: '音箱', group: g, state: false, kick: 0, lv: 0, ph: 0,
-      apply(on) { this.state = on; this.kick = 1; },
+      apply(on) { this.state = on; this.kick = reduced ? 0 : 1; },
       update(dt) { this.kick = Math.max(0, this.kick - dt * 2.4); this.lv = damp(this.lv, this.state ? 1 : 0, 8, dt); this.ph += dt;
         const beat = this.lv * (.5 + .5 * Math.sin(this.ph * 9)); woofer.scale.setScalar(1 + beat * .12); wooferMat.color.setRGB(.08 + .45 * this.lv * (.4 + beat * .6), .09 + .2 * this.lv, .11 + .75 * this.lv * (.4 + beat * .6));
         rings.forEach((r, i) => { const p = ((this.ph * .75 + i / 3) % 1); r.scale.setScalar(.06 + p * .5); r.material.opacity = this.lv * (1 - p) * .9; });
@@ -255,7 +257,7 @@ real.root.updateMatrixWorld(true); mirror.root.updateMatrixWorld(true);
 /* ---------- main camera & controls ---------- */
 const camera = new THREE.PerspectiveCamera(45, 1, .1, 60);
 const controls = new OrbitControls(camera, canvas);
-controls.enableDamping = true; controls.dampingFactor = .08; controls.enablePan = false;
+controls.enableDamping = !reduced; controls.dampingFactor = .08; controls.enablePan = false;
 controls.minPolarAngle = 1.05; controls.maxPolarAngle = 1.62; controls.minAzimuthAngle = -.75; controls.maxAzimuthAngle = .75;
 controls.rotateSpeed = .6; controls.zoomSpeed = .7;
 let home = { pos: new THREE.Vector3(), tgt: new THREE.Vector3(0, 1.9, -2.2), fov: 45 };
@@ -279,7 +281,7 @@ camera.position.set(-6.5, 6.2, home.pos.z + 5); controls.target.copy(home.tgt); 
 let intro = { t: 0, dur: reduced ? .01 : 3.4, active: true, from: camera.position.clone() };
 function endIntro() { intro.active = false; camera.position.copy(home.pos); controls.target.copy(home.tgt); controls.enabled = true; controls.update(); }
 let flyTo = null;
-function fly(pos, tgt, dur = .9) { flyTo = { t: 0, dur, p0: camera.position.clone(), t0: controls.target.clone(), p1: pos.clone(), t1: tgt.clone() }; }
+function fly(pos, tgt, dur = .9) { flyTo = { t: 0, dur: reduced ? .01 : dur, p0: camera.position.clone(), t0: controls.target.clone(), p1: pos.clone(), t1: tgt.clone() }; }
 
 /* ---------- state, caption, pulses ---------- */
 const recv = { phone: true, laptop: true, tablet: true };
@@ -287,16 +289,23 @@ const NAMES = { lamp: '台灯', curtain: '窗帘', ac: '空调', phone: '手机'
 const DEVS = ['phone', 'laptop', 'tablet'];
 const ACT = { lamp: ['亮了', '灭了'], ac: ['开了（用风向光带表示）', '关了'], curtain: ['拉开了', '合上了'], speaker: ['响起来了（用光环表示）', '停了'], phone: ['屏幕亮了', '屏幕熄了'], laptop: ['屏幕亮了', '屏幕熄了'], tablet: ['屏幕亮了', '屏幕熄了'] };
 const capEl = $('#caption'), stepEls = [...document.querySelectorAll('.steps i')];
-function caption(html, step) { capEl.innerHTML = html; stepEls.forEach((e, i) => e.classList.toggle('on', i < step)); }
+function caption(html, step) { capEl.innerHTML = html; restart(capEl, 'flash'); stepEls.forEach((e, i) => e.classList.toggle('on', i < step)); }
 const timers = []; const later = (ms, fn) => timers.push({ t: ms / 1000, fn });
 const pulses = [];
 const pulseSprites = []; for (let i = 0; i < 4 * 9; i++) { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0x9ff3ff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false })); s.renderOrder = 10; s.visible = false; real.scene.add(s); pulseSprites.push(s); }
+const rings = []; for (let i = 0; i < 28; i++) { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: ringTex, color: 0xffffff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false })); s.renderOrder = 12; s.visible = false; real.scene.add(s); rings.push({ s, t: 0, dur: 1, size: 1, delay: 0, on: false }); }
+function spawnRing(pos, color, size, dur = .8, delay = 0) { const r = rings.find((x) => !x.on); if (!r) return; Object.assign(r, { t: 0, dur: reduced ? Math.min(dur, .55) : dur, size, delay: reduced ? 0 : delay, on: true }); r.s.position.copy(pos); r.s.material.color.setHex(color); r.s.material.opacity = 0; r.s.visible = true; r.s.scale.setScalar(.01); }
+function updateRings(dt) { for (const r of rings) { if (!r.on) continue; if (r.delay > 0) { r.delay -= dt; continue; } r.t += dt / r.dur; const T = Math.min(r.t, 1); const k = reduced ? .75 : .15 + .85 * (1 - Math.pow(1 - T, 3)); r.s.scale.setScalar(r.size * k); r.s.material.opacity = reduced ? (1 - T * T) * .9 : (1 - T) * .95 * Math.min(1, T * 12 + .3); if (T >= 1) { r.on = false; r.s.visible = false; r.s.material.opacity = 0; } } }
+const beams = []; for (let i = 0; i < 4; i++) { const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: beamTex, color: 0x9ff3ff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, side: THREE.DoubleSide })); m.renderOrder = 9; m.visible = false; m.frustumCulled = false; real.scene.add(m); beams.push({ m, used: false }); }
+const _bx = new THREE.Vector3(), _by = new THREE.Vector3(), _bz = new THREE.Vector3(), _bm = new THREE.Matrix4(), _bmid = new THREE.Vector3();
+function placeBeam(mesh, a, b, w) { _bx.subVectors(b, a); const len = _bx.length(); if (len < .02) { mesh.visible = false; return; } _bx.divideScalar(len); _bmid.addVectors(a, b).multiplyScalar(.5); _bz.subVectors(camera.position, _bmid).normalize(); _by.crossVectors(_bz, _bx).normalize(); _bz.crossVectors(_bx, _by); _bm.makeBasis(_bx, _by, _bz); mesh.quaternion.setFromRotationMatrix(_bm); mesh.position.copy(_bmid); mesh.scale.set(len, w, 1); mesh.visible = true; }
 function spawnPulse(from, to, color, dieAt, done) {
   const free = []; for (const s of pulseSprites) if (!s.userData.used) { free.push(s); if (free.length === 9) break; }
   if (free.length < 9) { done && done(); return; }
   free.forEach((s) => { s.userData.used = true; s.visible = true; s.material.color.setHex(color); });
   const mid = from.clone().add(to).multiplyScalar(.5).add(new THREE.Vector3(0, .5, 2.3));
-  pulses.push({ from, to, mid, sprites: free, t: 0, dur: dieAt < 1 ? .55 : .95, dieAt, done });
+  const bm = beams.find((b) => !b.used); if (bm) { bm.used = true; bm.m.material.color.setHex(color); bm.m.material.opacity = 0; stats.beams++; }
+  pulses.push({ from, to, mid, sprites: free, beam: bm, t: 0, dur: (dieAt < 1 ? .55 : .95) * (reduced ? .6 : 1), dieAt, done });
 }
 function bez(a, m, b, t, out) { const u = 1 - t; return out.set(u * u * a.x + 2 * u * t * m.x + t * t * b.x, u * u * a.y + 2 * u * t * m.y + t * t * b.y, u * u * a.z + 2 * u * t * m.z + t * t * b.z); }
 const _v = new THREE.Vector3();
@@ -306,7 +315,8 @@ function updatePulses(dt) {
     p.sprites.forEach((s, k) => { const tt = clamp(T * p.dieAt - k * .035, 0, 1); bez(p.from, p.mid, p.to, ease(tt) * 1, _v); s.position.copy(_v);
       const sz = (k === 0 ? .55 : .42 * (1 - k / 11)); const fade = p.dieAt < 1 ? clamp(1 - (T - .55) / .45, 0, 1) : 1;
       s.scale.setScalar(sz * (isTouch ? 1.15 : 1)); s.material.opacity = (k === 0 ? 1 : .75 * (1 - k / 10)) * fade * (T < .05 ? T / .05 : 1) * (T > .96 && p.dieAt >= 1 ? 0 : 1); });
-    if (p.t >= 1) { p.sprites.forEach((s) => { s.visible = false; s.userData.used = false; s.material.opacity = 0; }); pulses.splice(i, 1); p.done && p.done(); }
+    if (p.beam) { const fade = p.dieAt < 1 ? clamp(1 - (T - .55) / .45, 0, 1) : (T > .85 ? clamp((1 - T) / .15, 0, 1) : 1); placeBeam(p.beam.m, p.from, p.sprites[0].position, .07); p.beam.m.material.opacity = .85 * fade * (T < .05 ? T / .05 : 1); }
+    if (p.t >= 1) { p.sprites.forEach((s) => { s.visible = false; s.userData.used = false; s.material.opacity = 0; }); if (p.beam) { p.beam.used = false; p.beam.m.visible = false; } pulses.splice(i, 1); p.done && p.done(); }
   }
 }
 function mirrorPointWorld(thing) { // where the mirror-world object appears on the mirror plane (in real-room coordinates)
@@ -315,6 +325,20 @@ function mirrorPointWorld(thing) { // where the mirror-world object appears on t
 let busy = {};
 const dimEl = $('#dim'), dimV = $('#dimv');
 function syncDim() { const v = Math.round(mirror.things.lamp.level * 100); dimEl.value = v; dimV.textContent = v + '%'; }
+/* ---- feedback state: per-device status, toast, rings ---- */
+const SZ = { lamp: 1.5, curtain: 2.4, ac: 1.8, phone: .9, laptop: 1.3, tablet: 1.1, speaker: 1.1 };
+const devSt = { phone: 'idle', laptop: 'idle', tablet: 'idle' };
+const ST_TXT = { syncing: '同步中', done: '已同步', skip: '已跳过' };
+const stats = { ringMirror: 0, ringReal: 0, beams: 0 };
+const mflash = {};
+function restart(el, cls) { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
+function paintSt(k) { const p = document.querySelector('.pill[data-pill=' + k + ']'); const st = devSt[k]; p.dataset.st = (st === 'idle' && !recv[k]) ? 'off' : st; p.querySelector('b').textContent = st === 'idle' ? (recv[k] ? '待命' : '未勾选') : ST_TXT[st]; return p; }
+function setSt(k, st) { devSt[k] = st; const p = paintSt(k); if (st !== 'idle') restart(p, 'flash'); if (st === 'syncing' || st === 'done') restart(document.querySelector('.chip[data-dev=' + k + ']'), 'pulse'); }
+function refreshIdle() { for (const k of DEVS) if (devSt[k] === 'idle') paintSt(k); }
+const toastEl = $('#toast'); let toastT = 0;
+function toast(msg, ms = 3200) { toastEl.textContent = msg; toastEl.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => toastEl.classList.remove('show'), ms); }
+const RCOL = { lamp: 0xffd27a, speaker: 0xd2a6ff };
+function realRing(k) { const p = real.things[k].pos(); const c = RCOL[k] || 0x9ff3ff; spawnRing(p, c, SZ[k], .8); spawnRing(p, 0xffffff, SZ[k] * 1.7, .95, .14); stats.ringReal++; }
 function trigger(key, uv, opts = {}) {
   if (busy[key] || !mirror.things[key]) return false; busy[key] = true; hintOn = false;
   const m = mirror.things[key], r = real.things[key]; const isDev = DEVS.includes(key);
@@ -324,23 +348,32 @@ function trigger(key, uv, opts = {}) {
   const nm = NAMES[key]; const act = (key === 'lamp' && level > 0 && level < 1) ? '亮度调到 ' + Math.round(level * 100) + '%' : ACT[key][next ? 0 : 1];
   const sel = Object.keys(recv).filter((k) => recv[k]);
   const selTxt = sel.length ? sel.map((k) => NAMES[k]).join('、') : '无';
-  caption(`① 镜子里的${nm}先${isDev ? '被点了一下，' : ''}${act}<small>现实里的${nm}还没动</small>`, 1);
-  m.apply(next, uv, level); if (key === 'lamp') syncDim();
-  const from = mirrorPointWorld(m);
   const receivesSelf = !isDev || recv[key];
-  later(550, () => caption(`② 光脉冲从镜面传出，飞向现实<small>${isDev ? (receivesSelf ? '同步到：' + selTxt : NAMES[key] + '没有被选中，脉冲半路消散') : '同步目标：现实中的' + nm + '；设备屏幕：' + selTxt}</small>`, 2));
-  let pending = 0; const finish = () => { if (--pending === 0) { later(900, () => { busy[key] = false; }); } };
+  // immediate feedback: per-device status + mirror-side ripple/highlight
+  for (const k of DEVS) setSt(k, recv[k] ? 'syncing' : 'skip');
+  const from = mirrorPointWorld(m);
+  const pt = opts.pt || from; const mz = Math.min(1.3, SZ[key] * .75);
+  spawnRing(pt, 0xbff6ff, mz, .75); spawnRing(pt, 0xffffff, mz * 1.8, .9, .16); stats.ringMirror++; mflash[key] = 1;
+  caption('① 镜子里的' + nm + '先' + (isDev ? '被点了一下，' : '') + act + '<small>现实里的' + nm + '还没动</small>', 1);
+  m.apply(next, uv, level); if (key === 'lamp') syncDim();
+  later(550, () => caption('② 光脉冲从镜面传出，飞向现实<small>' + (isDev ? (receivesSelf ? '同步到：' + selTxt : nm + '没有被选中，脉冲半路消散') : '同步目标：现实中的' + nm + '；设备屏幕：' + selTxt) + '</small>', 2));
+  let pending = 0;
+  const finish = () => { if (--pending === 0) {
+    const verb = act.replace(/（.*?）/g, '');
+    toast('镜中' + nm + (isDev && receivesSelf ? '' : '') + verb + (receivesSelf ? ' → 现实' + nm + '已同步（' + (sel.length ? selTxt : '没有选中设备') + '）' : ' → 现实' + nm + '未同步（未勾选）' + (sel.length ? '，已同步：' + selTxt : '')));
+    later(900, () => { busy[key] = false; }); } };
   const fire = () => {
     if (receivesSelf) {
       pending++; spawnPulse(from, r.pos(), isDev ? 0x9ff3ff : (key === 'lamp' ? 0xffd27a : key === 'speaker' ? 0xd2a6ff : 0x9fe4ff), 1, () => {
-        r.apply(next, uv, level); caption(`③ 现实里的${nm}${isDev ? '也被点了同一个位置，' : ''}${act}<small>${isDev ? '已同步到：' + selTxt : '设备屏幕同步到：' + selTxt}${(!isDev && !sel.length) ? '（没有选中设备）' : ''} · 概念示意</small>`, 3); finish(); });
+        r.apply(next, uv, level); realRing(key); if (isDev) setSt(key, 'done');
+        caption('③ 现实里的' + nm + (isDev ? '也被点了同一个位置，' : '') + act + '<small>' + (isDev ? '已同步到：' + selTxt : '设备屏幕同步到：' + selTxt) + ((!isDev && !sel.length) ? '（没有选中设备）' : '') + ' · 概念示意</small>', 3); finish(); });
     } else {
-      pending++; spawnPulse(from, r.pos(), 0xff8d8d, .42, () => { caption(`③ 没有送达：现实里的${nm}没有被选中，保持原样<small>镜子里和现实暂时不一致，这是演示用的</small>`, 3); finish(); });
+      pending++; spawnPulse(from, r.pos(), 0xff8d8d, .42, () => { caption('③ 没有送达：现实里的' + nm + '没有被选中，保持原样<small>镜子里和现实暂时不一致，这是演示用的</small>', 3); finish(); });
     }
     for (const k of sel) { if (k === key) continue; const dv = real.things[k]; pending++;
       spawnPulse(from, dv.pos(), 0x9ff3ff, 1, () => {
-        if (isDev) dv.tap(uv); else { const L = dv.screen.T; if (key === 'lamp') L.lamp = level; if (key === 'curtain') L.curtain = next ? 1 : 0; if (key === 'speaker') L.speaker = next ? 1 : 0; if (key === 'ac') L.ac = next ? 1 : 0; dv.screen.ripple(.5, .5); dv.kick = .8; }
-        finish(); }); }
+        if (isDev) dv.tap(uv); else { const L = dv.screen.T; if (key === 'lamp') L.lamp = level; if (key === 'curtain') L.curtain = next ? 1 : 0; if (key === 'speaker') L.speaker = next ? 1 : 0; if (key === 'ac') L.ac = next ? 1 : 0; dv.screen.ripple(.5, .5); dv.kick = reduced ? 0 : .8; }
+        realRing(k); setSt(k, 'done'); finish(); }); }
     if (pending === 0) busy[key] = false;
   };
   later(620, fire);
@@ -358,26 +391,29 @@ function pickMirror(clientX, clientY) {
   if (mirror.things[key].screen) { // map hit to the device screen's own uv for the "same tap" ripple
     const sm = mirror.things[key].screen.mesh; const hs = ray.intersectObject(sm, false)[0]; if (hs && hs.uv) uv = hs.uv.clone(); else uv = new THREE.Vector2(.5 + (Math.random() - .5) * .3, .5 + (Math.random() - .5) * .3);
   }
-  return { key, uv };
+  return { key, uv, pt: hit.point.clone() };
 }
 let hoverKey = null, hintOn = false;
-function setHover(k) { hoverKey = k; canvas.style.cursor = k ? 'pointer' : (isDragging ? 'grabbing' : 'grab'); }
+const tipEl = $('#tip');
+function setHover(k, e) { hoverKey = k; canvas.style.cursor = k ? 'pointer' : (isDragging ? 'grabbing' : 'grab');
+  if (k && e) { tipEl.textContent = '点一下：' + NAMES[k]; const w = tipEl.offsetWidth || 90; tipEl.style.left = Math.min(e.clientX + 14, innerWidth - w - 8) + 'px'; tipEl.style.top = Math.max(8, e.clientY - 34) + 'px'; tipEl.classList.add('show'); } else tipEl.classList.remove('show'); }
 let isDragging = false, down = null;
-canvas.addEventListener('pointerdown', (e) => { if (intro.active) { endIntro(); } down = { x: e.clientX, y: e.clientY, t: performance.now() }; isDragging = true; });
+canvas.addEventListener('pointerdown', (e) => { tipEl.classList.remove('show'); if (intro.active) { endIntro(); } down = { x: e.clientX, y: e.clientY, t: performance.now() }; isDragging = true; });
 addEventListener('pointerup', (e) => { isDragging = false; if (!down) return; const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y), dtm = performance.now() - down.t; const d0 = down; down = null; if (e.target !== canvas) return;
-  if (moved < 8 && dtm < 600) { const p = pickMirror(e.clientX, e.clientY); if (p) trigger(p.key, p.uv); } });
-canvas.addEventListener('pointermove', (e) => { if (isDragging || e.pointerType === 'touch') return; const p = pickMirror(e.clientX, e.clientY); setHover(p ? p.key : null); });
+  if (moved < 8 && dtm < 600) { const p = pickMirror(e.clientX, e.clientY); if (p) trigger(p.key, p.uv, { pt: p.pt }); } });
+canvas.addEventListener('pointermove', (e) => { if (isDragging || e.pointerType === 'touch') return; const p = pickMirror(e.clientX, e.clientY); setHover(p ? p.key : null, e); });
 canvas.addEventListener('pointerleave', () => setHover(null));
 
 /* ---------- UI wiring ---------- */
-function chipSync() { document.querySelectorAll('.chip').forEach((b) => b.setAttribute('aria-pressed', recv[b.dataset.dev])); }
-document.querySelectorAll('.chip').forEach((b) => b.addEventListener('click', () => { const k = b.dataset.dev; recv[k] = !recv[k]; chipSync(); const sel = Object.keys(recv).filter((x) => recv[x]).map((x) => NAMES[x]); caption(`现在接收镜中操作的设备：${sel.length ? sel.join('、') : '无'}<small>没选中的设备，不会收到同步</small>`, 0); }));
+function chipSync() { document.querySelectorAll('.chip').forEach((b) => b.setAttribute('aria-pressed', recv[b.dataset.dev])); refreshIdle(); }
+document.querySelectorAll('.chip').forEach((b) => b.addEventListener('click', () => { const k = b.dataset.dev; recv[k] = !recv[k]; setSt(k, 'idle'); chipSync(); const sel = Object.keys(recv).filter((x) => recv[x]).map((x) => NAMES[x]); caption(`现在接收镜中操作的设备：${sel.length ? sel.join('、') : '无'}<small>没选中的设备，不会收到同步</small>`, 0); }));
+chipSync();
 document.querySelectorAll('.q[data-q]').forEach((b) => b.addEventListener('click', () => { const k = b.dataset.q; trigger(k, new THREE.Vector2(.3 + Math.random() * .4, .3 + Math.random() * .4)); }));
 dimEl.addEventListener('input', () => { dimV.textContent = dimEl.value + '%'; });
 dimEl.addEventListener('change', () => { if (!trigger('lamp', null, { level: +dimEl.value / 100 })) { syncDim(); caption('台灯上一次同步还没完成，稍等一下再调<small>概念示意</small>', 0); } });
 const dn = $('#dn');
 function setNight(n) { night = n; dn.checked = !n; document.body.classList.toggle('night', n); real.theme(); mirror.theme(); halo.material.opacity = n ? .75 : .5; frameMat.color.setHex(n ? 0x7fe3ff : 0x5fd0ea); mirrorLight.intensity = n ? 1.6 : 1.2; }
-dn.addEventListener('change', () => setNight(!dn.checked));
+dn.addEventListener('change', () => { setNight(!dn.checked); toast(night ? '已切至夜间模式' : '已切至日间模式', 2200); });
 
 /* camera presets */
 let view = 'home';
@@ -391,11 +427,11 @@ function setView(name) {
 document.querySelectorAll('[data-view]').forEach((b) => b.addEventListener('click', () => setView(b.dataset.view)));
 
 /* reset */
-function clearRun() { timers.length = 0; for (const p of pulses) p.sprites.forEach((s) => { s.visible = false; s.userData.used = false; s.material.opacity = 0; }); pulses.length = 0; busy = {}; }
+function clearRun() { for (const r of rings) { r.on = false; r.s.visible = false; } for (const b of beams) { b.used = false; b.m.visible = false; } timers.length = 0; for (const p of pulses) p.sprites.forEach((s) => { s.visible = false; s.userData.used = false; s.material.opacity = 0; }); pulses.length = 0; busy = {}; }
 function resetStates() {
   clearRun();
   for (const w of [real, mirror]) for (const k in w.things) { const t = w.things[k]; t.state = false; if ('level' in t) t.level = 0; if (t.screen) { Object.keys(t.screen.T).forEach((x) => { t.screen.T[x] = 0; }); t.screen.ripples.length = 0; } }
-  syncDim();
+  syncDim(); for (const k of DEVS) devSt[k] = 'idle'; refreshIdle();
 }
 $('#reset').addEventListener('click', () => { resetStates(); recv.phone = recv.laptop = recv.tablet = true; chipSync(); scn = null; scnSync(); setView('home'); caption('已重置。点镜子里的物体试试。', 0); });
 
@@ -422,8 +458,10 @@ function runScenario(id) {
   const S = SCN[id]; if (!S) return; resetStates(); scn = id; scnSync();
   // the curtain starts open in the home scene so "close" is visible
   for (const k of (S.open || [])) for (const w of [real, mirror]) { w.things[k].state = true; }
+  const flipped = night !== S.night; const modeTxt = S.night ? '夜间' : '日间';
   Object.assign(recv, S.recv); chipSync(); setNight(S.night); setView('home');
-  caption(S.intro + '<small>概念示意（未上线收费，具体方案以确认稿为准）</small>', 0);
+  caption(S.intro + '<small>' + (flipped ? '已自动切至' + modeTxt + '模式 · ' : '') + '概念示意（未上线收费，具体方案以确认稿为准）</small>', 0);
+  if (flipped) toast('已切至' + modeTxt + '模式（场景自动切换）', 3000);
   S.steps.forEach(([k, o], i) => later(1600 + i * 2800, () => trigger(k, new THREE.Vector2(.5, .5), o)));
 }
 document.querySelectorAll('[data-scn]').forEach((b) => b.addEventListener('click', () => runScenario(b.dataset.scn)));
@@ -475,9 +513,9 @@ function frame() {
   else controls.update();
   // hover + hint highlight on mirror-world proxies
   let hintKey = null; if (hintOn) hintKey = mirrorNames[Math.floor(time / 1.1) % mirrorNames.length];
-  for (const p of mirror.proxies) { const k = p.userData.key; const target = k === hoverKey ? .3 : (k === hintKey ? .16 + .1 * Math.sin(time * 6) : 0); p.material.opacity = damp(p.material.opacity, target, 14, dt); p.userData.edge.material.opacity = Math.min(1, p.material.opacity * 4); }
-  mirror.update(dt); real.update(dt); updatePulses(dt);
-  sheenTex.offset.x = (time * .05) % 1; halo.material.opacity = (night ? .75 : .5) + Math.sin(time * 1.5) * .05;
+  for (const p of mirror.proxies) { const k = p.userData.key; const target = Math.max(k === hoverKey ? .3 : (k === hintKey ? .16 + (reduced ? 0 : .1 * Math.sin(time * 6)) : 0), (mflash[k] || 0) * .45); p.material.opacity = damp(p.material.opacity, target, 14, dt); p.userData.edge.material.opacity = Math.min(1, p.material.opacity * 4); }
+  mirror.update(dt); real.update(dt); updatePulses(dt); updateRings(dt); for (const k in mflash) mflash[k] = Math.max(0, mflash[k] - dt / .9);
+  if (!reduced) sheenTex.offset.x = (time * .05) % 1; halo.material.opacity = (night ? .75 : .5) + (reduced ? 0 : Math.sin(time * 1.5) * .05);
   renderer.setRenderTarget(rt); renderer.render(mirror.scene, mcam); renderer.setRenderTarget(null);
   renderer.render(real.scene, camera);
   frames++; fpsT += dt; if (fpsT >= 1) { fps = frames / fpsT; frames = 0; fpsT = 0; }
@@ -489,6 +527,7 @@ frame();
 /* test hooks (read-only helpers, no network) */
 window.__mirrorDemo = {
   ready: true,
+  reduced: () => reduced, sync: () => ({ ...devSt }), stats: () => ({ ...stats }), hover: () => hoverKey,
   fps: () => fps,
   night: () => night,
   view: () => view, tab: () => tab, scenario: () => scn, cmp: () => cmp,

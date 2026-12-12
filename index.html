@@ -103,6 +103,44 @@ canvas{display:block;width:100%;height:100%;touch-action:none;outline:none}
  .cards{grid-template-columns:1fr}
  .brand{max-width:calc(100% - 92px)}
 }
+
+/* ---- interaction feedback ---- */
+:where(button,input,label.dn):focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.tabs button:focus-visible,.guide button:focus-visible{outline-offset:-2px}
+.chip,.q,.tools button,.tabs button,.scn button,.seg button,.guide button,.sheet .close{transition:scale .18s ease-out,translate .18s ease-out,background-color .2s ease-out,border-color .2s ease-out,color .2s ease-out,box-shadow .2s ease-out}
+@media (hover:hover){.chip:hover,.q:hover,.tools button:hover,.scn button:hover,.seg button:hover,.guide button:hover,.sheet .close:hover{translate:0 -1px;box-shadow:0 3px 10px rgba(0,0,0,.16)}.tabs button:hover{color:var(--ink)}}
+.chip:active,.q:active,.tools button:active,.tabs button:active,.scn button:active,.seg button:active,.guide button:active,.sheet .close:active{scale:.95;translate:0 0;box-shadow:inset 0 2px 6px rgba(0,0,0,.2)}
+.scn button:active,.guide button:active{scale:.98}
+.dn:active .kn{scale:.9}.dn .kn{transition:transform .3s cubic-bezier(.3,1.3,.5,1),background .3s,box-shadow .3s,scale .15s ease-out}
+.steps i{transition:background-color .3s ease-out,scale .25s ease-out}.steps i.on{scale:1 1.6}
+@keyframes paneIn{from{opacity:0;translate:0 6px}to{opacity:1;translate:0 0}}
+.pane:not([hidden]){animation:paneIn .22s ease-out}
+@keyframes capIn{from{opacity:.25}to{opacity:1}}
+#caption.flash{animation:capIn .25s ease-out}
+@keyframes sheetIn{from{opacity:0}to{opacity:1}}@keyframes boxIn{from{opacity:0;scale:.96}to{opacity:1;scale:1}}
+.sheet:not([hidden]){animation:sheetIn .2s ease-out}.sheet:not([hidden]) .box{animation:boxIn .22s ease-out}
+.sync{display:flex;align-items:center;gap:6px;margin:0 0 6px}
+.sync .lab{min-width:0;white-space:nowrap}
+.pill{flex:1;min-width:0;display:flex;align-items:center;justify-content:center;gap:5px;border:1px solid var(--line);border-radius:99px;padding:4px 6px;font-size:12px;line-height:1.2;white-space:nowrap;color:var(--ink);transition:border-color .2s ease-out,background-color .2s ease-out,opacity .2s ease-out}
+.pill i{width:7px;height:7px;border-radius:50%;background:var(--ink2);flex:none;transition:background-color .2s}
+.pill b{font-weight:600;font-size:11.5px;color:var(--ink2)}
+.pill[data-st=off]{opacity:.55;border-style:dashed}
+.pill[data-st=syncing]{border-color:var(--acc2)}.pill[data-st=syncing] i{background:var(--acc2);animation:blink .7s ease-in-out infinite}.pill[data-st=syncing] b{color:var(--acc2)}
+.pill[data-st=done]{border-color:var(--acc);background:color-mix(in srgb,var(--acc) 14%,transparent)}.pill[data-st=done] i{background:var(--acc)}.pill[data-st=done] b{color:var(--ink)}
+.pill[data-st=skip]{opacity:.65;border-style:dashed}
+@keyframes blink{50%{opacity:.25}}
+@keyframes pillFlash{0%{scale:1.08}100%{scale:1}}.pill.flash{animation:pillFlash .3s ease-out}
+@keyframes chipPulse{0%{box-shadow:0 0 0 0 var(--acc)}100%{box-shadow:0 0 0 9px transparent}}.chip.pulse{animation:chipPulse .55s ease-out}
+.toast{position:fixed;z-index:12;top:14px;left:50%;translate:-50% 0;width:max-content;max-width:min(440px,calc(100% - 520px));padding:9px 14px;border-radius:14px;background:var(--card);color:var(--ink);border:1px solid var(--acc);box-shadow:0 8px 28px rgba(0,0,0,.22);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);font-size:13px;line-height:1.45;pointer-events:none;opacity:0;visibility:hidden;transform:translateY(-8px);transition:opacity .2s ease-out,transform .2s ease-out,visibility 0s linear .2s}
+.toast.show{opacity:1;visibility:visible;transform:none;transition:opacity .2s ease-out,transform .2s ease-out,visibility 0s}
+.tip{position:fixed;z-index:6;left:0;top:0;padding:5px 10px;border-radius:99px;background:var(--acc);color:#04202a;font-size:12px;font-weight:700;pointer-events:none;opacity:0;transition:opacity .15s ease-out;white-space:nowrap}
+.tip.show{opacity:1}
+@media (max-width:1000px){.toast{max-width:min(440px,calc(100% - 420px))}}
+@media (max-width:640px){
+ .toast{left:8px;right:62px;translate:0 0;width:auto;max-width:none;top:88px;font-size:12.5px}
+ .sync .lab{display:none}.pill{padding:4px 4px;gap:4px;font-size:12px}
+}
+@media (prefers-reduced-motion:reduce){.toast,.tip{transition:none!important}.pill i{animation:none!important}}
 </style>
 </head>
 <body>
@@ -129,6 +167,7 @@ canvas{display:block;width:100%;height:100%;touch-action:none;outline:none}
 <section class="panel" aria-label="操作面板">
   <p id="caption" aria-live="polite">点镜子里的物体：镜中先动，光脉冲传出镜面，现实里的同一个物体再跟着动。</p>
   <div class="steps" aria-hidden="true"><i></i><i></i><i></i></div>
+  <div class="sync" role="group" aria-label="多设备同步状态"><span class="lab">同步状态</span><span class="pill" data-pill="phone" data-st="idle"><i></i>手机<b>待命</b></span><span class="pill" data-pill="laptop" data-st="idle"><i></i>电脑<b>待命</b></span><span class="pill" data-pill="tablet" data-st="idle"><i></i>平板<b>待命</b></span></div>
   <div class="tabs" role="tablist">
     <button role="tab" type="button" data-tab="op" aria-selected="true">操作</button>
     <button role="tab" type="button" data-tab="scene" aria-selected="false">场景</button>
@@ -190,6 +229,8 @@ canvas{display:block;width:100%;height:100%;touch-action:none;outline:none}
   </div>
 </div>
 
+<div id="toast" class="toast" role="status" aria-live="polite" aria-atomic="true"></div>
+<div id="tip" class="tip" aria-hidden="true"></div>
 <div id="loading"><div><div class="m"></div><p>纯粹镜像系统 · 概念交互原型</p><small>正在加载 3D 场景…</small></div></div>
 <div id="fail"><h2>你的浏览器暂时无法显示 3D 场景</h2><p>需要支持 WebGL 的浏览器。这是概念交互原型，不控制真实硬件。</p></div>
 <script type="module" src="./app.js"></script>
