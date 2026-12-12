@@ -667,7 +667,12 @@ function mirrorRayAt(cx, cy) { // returns raycaster set up inside the mirror wor
 }
 function pickMirror(clientX, clientY) {
   const r0 = mirrorRayAt(clientX, clientY); if (!r0) return null;
-  const h = ray.intersectObjects(mirror.proxies, false).find((x) => { const s = PS[x.object.userData.key]; return !s || (s.on && !s.toggling); }); if (!h) return null;
+  const hits = ray.intersectObjects(mirror.proxies, false).filter((x) => { const s = PS[x.object.userData.key]; return !s || (s.on && !s.toggling); }); if (!hits.length) return null;
+  let h = hits[0]; const seen = new Set();
+  if (hits.some((x) => PROPS[x.object.userData.key]) && hits.some((x) => !PROPS[x.object.userData.key])) { let bd = Infinity; // proxies overlap: let the real geometry decide
+    for (const x of hits) { const key = x.object.userData.key; if (seen.has(key)) continue; seen.add(key);
+      const geo = []; x.object.parent.traverse((o) => { if (o.isMesh && !o.userData.proxy && !(o.parent && o.parent.userData.proxy)) geo.push(o); });
+      const g = ray.intersectObjects(geo, false)[0]; if (g && g.distance < bd) { bd = g.distance; h = x; } } }
   const key = h.object.userData.key; let uv = new THREE.Vector2(.5, .5);
   if (mirror.things[key] && mirror.things[key].screen) { const sm = mirror.things[key].screen.mesh; const hs = ray.intersectObject(sm, false)[0]; if (hs && hs.uv) uv = hs.uv.clone(); else uv = new THREE.Vector2(.5 + (Math.random() - .5) * .3, .5 + (Math.random() - .5) * .3); }
   return { key, uv, pt: r0.pt || mirrorPointWorld(mirror.things[key] || { pos: () => mirror.props[key].group.getWorldPosition(new THREE.Vector3()) }) };
@@ -676,14 +681,15 @@ function pickMirror(clientX, clientY) {
 /* ---------- movable props: drag / rotate, dashed trajectory, spring snap ---------- */
 const PS = {}; for (const k in PROPS) { const [x, z] = PROPS[k].home; PS[k] = { mx: x, mz: z, tx: x, tz: z, lx: x, lz: z, rx: x, rz: z, vx: 0, vz: 0, mAng: 0, tAng: 0, rAng: 0, vAng: 0, lift: 0, dragging: false, releasing: false, rel: null, overshoot: 0, moves: 0, twists: 0, trail: [], on: !PROPS[k].extra, ms: PROPS[k].extra ? 0 : 1, rs: PROPS[k].extra ? 0 : 1, mT: PROPS[k].extra ? 0 : 1, rT: PROPS[k].extra ? 0 : 1, toggling: false, toggleSeq: 0 }; }
 const GRID = .15;
-function freeCell(k, x, z, avoidCurrent) {
-  const r = PROPS[k].r; let best = null, bd = 1e9;
+function freeCell(k, x, z, avoidCurrent, from) { // from=[x,z] drag start: skip the start cell and don't snap backwards once the drag is meaningful
+  const r = PROPS[k].r; let best = null, bd = 1e9; const dvx = from ? x - from[0] : 0, dvz = from ? z - from[1] : 0; const far = from && Math.hypot(dvx, dvz) > .1;
   for (let i = -13; i <= 13; i++) for (let j = -3; j <= 3; j++) { const cx = i * GRID, cz = j * GRID;
     if (Math.abs(cx) > 2.0 || Math.abs(cz) > .47) continue;
     if (FOOT.some(([fx, fz, fw, fd]) => Math.abs(cx - fx) < fw + r && Math.abs(cz - fz) < fd + r)) continue;
     if (Object.keys(PS).some((o) => o !== k && PS[o].on !== false && Math.abs(cx - PS[o].tx) < r + PROPS[o].r && Math.abs(cz - PS[o].tz) < r + PROPS[o].r)) continue;
     if (avoidCurrent && Math.hypot(cx - PS[k].tx, cz - PS[k].tz) < .05) continue;
-    const d = Math.hypot(cx - x, cz - z); if (d < bd) { bd = d; best = [cx, cz]; } }
+    if (far && Math.hypot(cx - from[0], cz - from[1]) < .05) continue;
+    const d = Math.hypot(cx - x, cz - z) + (far && (cx - from[0]) * dvx + (cz - from[1]) * dvz < 0 ? .6 : 0); if (d < bd) { bd = d; best = [cx, cz]; } }
   return best || [PS[k].tx, PS[k].tz];
 }
 const propBusy = (k) => PS[k].dragging || PS[k].releasing || PS[k].toggling || !!demo && demo.k === k;
@@ -704,13 +710,13 @@ const marker = mkMarker(0x7fe8ff); real.desk.add(marker); const mMarker = mkMark
 let fx = { link: 0, linkKey: null }; let demo = null; let drag = null;
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _m = new THREE.Vector3(), _q = new THREE.Vector3();
 function propWorld(w, k) { return w.props[k].group.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(0, .12, 0)); }
-function startMove(k, how) { const s = PS[k]; s.dragging = true; s.releasing = false; s.trail = [[s.mx, s.mz]]; fx.linkKey = k; fx.link = 1; s.moves++; stats.drags++; recPush({ type: 'start', k, x: s.mx, z: s.mz });
+function startMove(k, how) { const s = PS[k]; s.dragging = true; s.releasing = false; s.dragFrom = [s.tx, s.tz]; s.trail = [[s.mx, s.mz]]; fx.linkKey = k; fx.link = 1; s.moves++; stats.drags++; recPush({ type: 'start', k, x: s.mx, z: s.mz });
   for (const d of DEVS) setSt(d, recv[d] ? 'syncing' : 'skip');
   caption('① 镜子里的' + PROPS[k].name + '正在被' + how + '<small>虚线把镜中位置连到现实；圆环是现实桌面上将要吸附的格位</small>', 1); shadowDirty = 2; }
 function moveTo(k, x, z) { const s = PS[k]; s.mx = clamp(x, -2.0, 2.0); s.mz = clamp(z, -.5, .5); const last = s.trail[s.trail.length - 1]; if (!last || Math.hypot(last[0] - s.mx, last[1] - s.mz) > .02) { s.trail.push([s.mx, s.mz]); if (s.trail.length > 96) s.trail.shift(); }
-  const c = freeCell(k, s.mx, s.mz); s.px = c[0]; s.pz = c[1];
+  const c = freeCell(k, s.mx, s.mz, false, s.dragFrom); s.px = c[0]; s.pz = c[1];
   if (REC.recording && !replaying && (REC.lastPos[k] == null || time - REC.lastPos[k] >= .045)) { REC.lastPos[k] = time; recPush({ type: 'pos', k, x: s.mx, z: s.mz }); } }
-function release(k) { const s = PS[k]; recPush({ type: 'pos', k, x: s.mx, z: s.mz }); recPush({ type: 'release', k }); const c = freeCell(k, s.mx, s.mz); s.tx = c[0]; s.tz = c[1]; s.dragging = false; s.releasing = true; s.overshoot = 0; s.rel = { x: s.rx - s.tx, z: s.rz - s.tz, a: s.rAng - s.tAng };
+function release(k) { const s = PS[k]; recPush({ type: 'pos', k, x: s.mx, z: s.mz }); recPush({ type: 'release', k }); const c = freeCell(k, s.mx, s.mz, false, s.dragFrom); s.dragFrom = null; s.tx = c[0]; s.tz = c[1]; s.dragging = false; s.releasing = true; s.overshoot = 0; s.rel = { x: s.rx - s.tx, z: s.rz - s.tz, a: s.rAng - s.tAng };
   caption('② 松手：现实里的' + PROPS[k].name + '弹性吸附到最近的空格位<small>' + (reduced ? '已开启「减少动态效果」：直接平稳落位，不回弹' : '弹簧回弹后落稳') + ' · 概念示意</small>', 2); syncBeam(k); }
 function twist(k, force) { const s = PS[k]; if (propBusy(k) && !force) return false; recPush({ type: 'twist', k }); s.twists++; stats.twists++; s.tAng += Math.PI / 2; s.releasing = true; s.overshoot = 0; s.rel = { x: 0, z: 0, a: s.rAng - s.tAng }; s.twistDelay = reduced ? .05 : .45; fx.linkKey = k; fx.link = 1; s.trail = [];
   for (const d of DEVS) setSt(d, recv[d] ? 'syncing' : 'skip'); caption('① 镜子里的魔方顶层转了 90°<small>现实里的魔方随后同步转动并弹性对齐</small>', 1); shadowDirty = 2; syncBeam(k); return true; }
