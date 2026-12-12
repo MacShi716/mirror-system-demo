@@ -141,6 +141,17 @@ canvas{display:block;width:100%;height:100%;touch-action:none;outline:none}
  .sync .lab{display:none}.pill{padding:4px 4px;gap:4px;font-size:12px}
 }
 @media (prefers-reduced-motion:reduce){.toast,.tip{transition:none!important}.pill i{animation:none!important}}
+/* ---- 3D modeling upgrade ---- */
+.mrow{display:flex;align-items:center;gap:8px;margin-top:8px}
+.mrow .seg{flex:1;min-width:0}
+.mrow .seg button{font-size:12px;padding:7px 2px;white-space:nowrap}
+.seg button{transition:scale .18s ease-out,background-color .2s ease-out,box-shadow .2s ease-out}
+.seg button:active{scale:.95}
+#split{position:fixed;inset:0;z-index:3;pointer-events:none}
+#split .div{position:absolute;background:var(--acc);box-shadow:0 0 12px var(--acc)}
+#split .sl{position:absolute;font-size:12.5px;font-weight:700;padding:5px 11px;border-radius:99px;background:var(--card);border:1px solid var(--acc);color:var(--ink);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);white-space:nowrap}
+#split .sl.l{border-color:var(--acc2)}
+@media (max-width:640px){.toast{right:92px}.mrow .seg button{font-size:11.5px}.tabs button{font-size:12.5px;padding:7px 2px}}
 </style>
 </head>
 <body>
@@ -159,8 +170,9 @@ canvas{display:block;width:100%;height:100%;touch-action:none;outline:none}
 <nav class="tools" aria-label="视角">
   <span class="vlab">视角</span>
   <button type="button" data-view="home" aria-pressed="true">全景</button>
-  <button type="button" data-view="mirror" aria-pressed="false">镜子</button>
-  <button type="button" data-view="real" aria-pressed="false">现实</button>
+  <button type="button" data-view="front" aria-pressed="false">正对镜面</button>
+  <button type="button" data-view="iso" aria-pressed="false">侧角俯瞰</button>
+  <button type="button" data-view="split" aria-pressed="false">双视角分屏</button>
   <button id="reset" type="button">重置</button>
 </nav>
 
@@ -170,6 +182,7 @@ canvas{display:block;width:100%;height:100%;touch-action:none;outline:none}
   <div class="sync" role="group" aria-label="多设备同步状态"><span class="lab">同步状态</span><span class="pill" data-pill="phone" data-st="idle"><i></i>手机<b>待命</b></span><span class="pill" data-pill="laptop" data-st="idle"><i></i>电脑<b>待命</b></span><span class="pill" data-pill="tablet" data-st="idle"><i></i>平板<b>待命</b></span></div>
   <div class="tabs" role="tablist">
     <button role="tab" type="button" data-tab="op" aria-selected="true">操作</button>
+    <button role="tab" type="button" data-tab="model" aria-selected="false">模型</button>
     <button role="tab" type="button" data-tab="scene" aria-selected="false">场景</button>
     <button role="tab" type="button" data-tab="cmp" aria-selected="false">对比</button>
     <button role="tab" type="button" data-tab="guide" aria-selected="false">说明</button>
@@ -188,6 +201,17 @@ canvas{display:block;width:100%;height:100%;touch-action:none;outline:none}
       <button class="chip" data-dev="tablet" aria-pressed="true" type="button">平板</button>
     </div>
     <p class="note">设备屏幕只用光和涟漪表示状态变化，不是真实应用界面，也不是投屏。</p>
+  </div>
+
+  <div class="pane" data-pane="model" role="tabpanel" hidden>
+    <div class="mrow"><span class="lab">镜面类型</span>
+      <div class="seg" role="group" aria-label="镜面类型"><button type="button" data-mirror="floor" aria-pressed="false">落地大镜</button><button type="button" data-mirror="vanity" aria-pressed="false">桌面梳妆镜</button><button type="button" data-mirror="bifold" aria-pressed="true">双面折角镜</button></div></div>
+    <div class="mrow"><span class="lab">材质</span>
+      <div class="seg" role="group" aria-label="材质模式"><button type="button" data-mat="pbr" aria-pressed="true">PBR 材质</button><button type="button" data-mat="clay" aria-pressed="false">白模</button><button type="button" data-mat="wire" aria-pressed="false">线框</button></div></div>
+    <div class="row"><span class="lab">镜中道具</span>
+      <button class="q" data-prop="dragCube" type="button">拖拽魔方</button><button class="q" data-prop="rotateCube" type="button">旋转魔方</button><button class="q" data-prop="moveCup" type="button">移动茶杯</button><button class="q" data-prop="moveFrame" type="button">移动相框</button>
+    </div>
+    <p class="note">镜子里的魔方、茶杯、相框可以直接按住拖动（点魔方会转顶层）；松手后现实里的同一件道具沿虚线同步，并弹性吸附到桌面格位。全部模型由代码程序化生成，无外部贴图。</p>
   </div>
 
   <div class="pane" data-pane="scene" role="tabpanel" hidden>
@@ -211,10 +235,11 @@ canvas{display:block;width:100%;height:100%;touch-action:none;outline:none}
 
   <div class="pane" data-pane="guide" role="tabpanel" hidden>
     <ol class="guide">
-      <li><button type="button" data-guide="1"><em>1</em><span>拖动画面转视角；右上角可切到「镜子」或「现实」视角。</span></button></li>
+      <li><button type="button" data-guide="1"><em>1</em><span>拖动画面转视角；右上角可切到「正对镜面」「侧角俯瞰」或「双视角分屏」。</span></button></li>
       <li><button type="button" data-guide="2"><em>2</em><span>点镜子里的台灯（或「操作」里的按钮），看光脉冲把操作送到现实。</span></button></li>
       <li><button type="button" data-guide="3"><em>3</em><span>在「同步到」里选手机、电脑、平板，决定哪些设备跟着同步。</span></button></li>
       <li><button type="button" data-guide="4"><em>4</em><span>打开「场景」，看三种可能的用法。</span></button></li>
+      <li><button type="button" data-guide="5"><em>5</em><span>打开「模型」，换镜面类型、切白模/线框，拖动镜中魔方看现实同步吸附。</span></button></li>
     </ol>
     <p class="note">这是概念交互原型：不连接任何真实硬件，不收集数据，也没有收费。</p>
   </div>
@@ -229,6 +254,7 @@ canvas{display:block;width:100%;height:100%;touch-action:none;outline:none}
   </div>
 </div>
 
+<div id="split" hidden aria-hidden="true"><i class="div"></i><span class="sl l">镜内视角</span><span class="sl r">现实视角</span></div>
 <div id="toast" class="toast" role="status" aria-live="polite" aria-atomic="true"></div>
 <div id="tip" class="tip" aria-hidden="true"></div>
 <div id="loading"><div><div class="m"></div><p>纯粹镜像系统 · 概念交互原型</p><small>正在加载 3D 场景…</small></div></div>

@@ -80,152 +80,307 @@ class Screen {
   }
 }
 
+
+/* ======================================================================
+   Procedural 3D fine-modeling upgrade: PBR room, props, mirror assemblies
+   ====================================================================== */
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap; renderer.shadowMap.autoUpdate = false;
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0;
+let shadowDirty = 4;
+const std = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: .6, metalness: 0, ...o });
+let _seed = 7; const rnd = () => (_seed = (_seed * 16807) % 2147483647) / 2147483647;
+function cvTex(w, h, draw, srgb = true, rep) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c); if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  if (rep) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rep[0], rep[1]); } return t;
+}
+function rrShape(w, h, r) { const s = new THREE.Shape(); const x = -w / 2, y = -h / 2; r = Math.max(.0005, Math.min(r, w / 2 - 1e-4, h / 2 - 1e-4));
+  s.moveTo(x + r, y); s.lineTo(x + w - r, y); s.quadraticCurveTo(x + w, y, x + w, y + r); s.lineTo(x + w, y + h - r); s.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  s.lineTo(x + r, y + h); s.quadraticCurveTo(x, y + h, x, y + h - r); s.lineTo(x, y + r); s.quadraticCurveTo(x, y, x + r, y); return s; }
+// rounded + bevelled box, shape in XY, depth along Z, outer size ~ w*h*d
+function rboxGeo(w, h, d, r, bev) { const b = Math.min(bev != null ? bev : r * .5, d * .3, w * .2, h * .2);
+  const g = new THREE.ExtrudeGeometry(rrShape(w - 2 * b, h - 2 * b, Math.max(r - b, .001)), { depth: Math.max(d - 2 * b, .0005), bevelEnabled: true, bevelThickness: b, bevelSize: b, bevelSegments: 3, curveSegments: 6 });
+  g.translate(0, 0, -(d - 2 * b) / 2); g.computeVertexNormals(); return g; }
+const rbox = (w, h, d, r, mat, bev) => new THREE.Mesh(rboxGeo(w, h, d, r, bev), mat);
+// flat slab: w (x) * d (z) footprint, t thick (y)
+const slab = (w, d, t, r, mat, bev) => { const m = rbox(w, d, t, r, mat, bev); m.rotation.x = -Math.PI / 2; return m; };
+// frame with a hole (mitered look) in XY, depth along Z
+function frameGeo(ow, oh, iw, ih, d, bev = .008, ir = 0) { const s = rrShape(ow, oh, .004); s.holes.push(rrShape(iw, ih, ir || .002));
+  const g = new THREE.ExtrudeGeometry(s, { depth: Math.max(d - 2 * bev, .001), bevelEnabled: true, bevelThickness: bev, bevelSize: bev * .7, bevelSegments: 2, curveSegments: 24 }); g.translate(0, 0, -(d - 2 * bev) / 2); g.computeVertexNormals(); return g; }
+const cyl = (rt, rb, h, mat, seg = 24) => new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, seg), mat);
+const lathe = (pts, mat, seg = 40) => new THREE.Mesh(new THREE.LatheGeometry(pts.map(([x, y]) => new THREE.Vector2(x, y)), seg), mat);
+const at = (m, x, y, z) => { m.position.set(x, y, z); return m; };
+
+/* ---------- procedural textures (CanvasTexture: albedo / roughness / bump) ---------- */
+const TX = {};
+{ // wood-plank floor
+  _seed = 11; const planks = []; const W = 1024, ROWS = 8, RH = W / ROWS;
+  for (let r = 0; r < ROWS; r++) { let x = -rnd() * 300; while (x < W) { const len = 260 + rnd() * 340; planks.push({ x, y: r * RH, w: len, h: RH, tone: rnd(), s: rnd() * 1000 }); x += len; } }
+  TX.floor = cvTex(W, W, (g) => { for (const p of planks) { const l = 34 + p.tone * 12, hh = 26 + p.tone * 8; g.fillStyle = 'hsl(' + hh + ',42%,' + l + '%)'; g.fillRect(p.x, p.y, p.w, p.h);
+      for (let i = 0; i < 26; i++) { const yy = p.y + 4 + rnd() * (p.h - 8); g.strokeStyle = 'rgba(' + (rnd() < .5 ? '60,35,15' : '255,230,190') + ',' + (.05 + rnd() * .09) + ')'; g.lineWidth = .6 + rnd() * 1.6; g.beginPath(); for (let x = p.x; x <= p.x + p.w; x += 16) g.lineTo(x, yy + Math.sin((x + p.s) * .012 + i) * 2.4); g.stroke(); }
+      if (rnd() < .35) { const kx = p.x + 40 + rnd() * (p.w - 80), ky = p.y + p.h * (.3 + rnd() * .4); const kg = g.createRadialGradient(kx, ky, 0, kx, ky, 9); kg.addColorStop(0, 'rgba(50,25,10,.55)'); kg.addColorStop(1, 'rgba(50,25,10,0)'); g.fillStyle = kg; g.fillRect(kx - 12, ky - 8, 24, 16); }
+      g.fillStyle = 'rgba(30,16,6,.75)'; g.fillRect(p.x, p.y, 2, p.h); g.fillRect(p.x, p.y, p.w, 2); } }, true, [2.2, 3.4]);
+  _seed = 11; const pl2 = []; for (let r = 0; r < ROWS; r++) { let x = -rnd() * 300; while (x < W) { const len = 260 + rnd() * 340; pl2.push({ x, y: r * RH, w: len, h: RH, v: rnd() }); x += len; } }
+  TX.floorRough = cvTex(W, W, (g) => { for (const p of pl2) { const v = 120 + p.v * 70 | 0; g.fillStyle = 'rgb(' + v + ',' + v + ',' + v + ')'; g.fillRect(p.x, p.y, p.w, p.h); } }, false, [2.2, 3.4]);
+  TX.floorBump = cvTex(W, W, (g) => { g.fillStyle = '#888'; g.fillRect(0, 0, W, W); g.fillStyle = '#222'; for (const p of pl2) { g.fillRect(p.x, p.y, 3, p.h); g.fillRect(p.x, p.y, p.w, 3); } }, false, [2.2, 3.4]);
+}
+TX.plaster = cvTex(512, 512, (g) => { g.fillStyle = '#f4ece2'; g.fillRect(0, 0, 512, 512); _seed = 5; for (let i = 0; i < 9000; i++) { const a = rnd() * .06; g.fillStyle = rnd() < .5 ? 'rgba(120,100,80,' + a + ')' : 'rgba(255,255,255,' + a * 1.4 + ')'; g.fillRect(rnd() * 512, rnd() * 512, 1 + rnd() * 3, 1 + rnd() * 3); } }, true, [4, 2]);
+TX.plasterBump = cvTex(256, 256, (g) => { g.fillStyle = '#808080'; g.fillRect(0, 0, 256, 256); _seed = 9; for (let i = 0; i < 5000; i++) { const v = 100 + rnd() * 60 | 0; g.fillStyle = 'rgb(' + v + ',' + v + ',' + v + ')'; g.fillRect(rnd() * 256, rnd() * 256, 2, 2); } }, false, [8, 4]);
+function woodTex(base, rep, dark) { return cvTex(1024, 256, (g, W, H) => { const gr = g.createLinearGradient(0, 0, 0, H); gr.addColorStop(0, base[0]); gr.addColorStop(.5, base[1]); gr.addColorStop(1, base[0]); g.fillStyle = gr; g.fillRect(0, 0, W, H); _seed = 21;
+  for (let i = 0; i < 90; i++) { const y = rnd() * H, amp = 2 + rnd() * 6, f = .004 + rnd() * .01; g.strokeStyle = 'rgba(' + dark + ',' + (.06 + rnd() * .16) + ')'; g.lineWidth = .5 + rnd() * 2; g.beginPath(); for (let x = 0; x <= W; x += 12) g.lineTo(x, y + Math.sin(x * f + i) * amp + Math.sin(x * f * 3.1) * amp * .3); g.stroke(); } }, true, rep); }
+TX.oak = woodTex(['#b98656', '#c99a68'], [.24, .8], '70,40,15');
+TX.walnut = woodTex(['#5b3a24', '#6f4a2f'], [1, 1], '25,12,5');
+TX.walnutFrame = woodTex(['#5b3a24', '#6f4a2f'], [3, 3], '25,12,5');
+TX.felt = cvTex(512, 256, (g, W, H) => { g.fillStyle = '#3c4350'; g.fillRect(0, 0, W, H); _seed = 3; for (let i = 0; i < 7000; i++) { g.fillStyle = 'rgba(' + (rnd() < .5 ? '0,0,0' : '255,255,255') + ',' + rnd() * .07 + ')'; g.fillRect(rnd() * W, rnd() * H, 1.5, 1.5); }
+  g.strokeStyle = 'rgba(220,225,235,.55)'; g.lineWidth = 2; g.setLineDash([9, 6]); g.strokeRect(12, 12, W - 24, H - 24); }, true, [1 / 2.5, 1 / .9]);
+TX.art = cvTex(256, 320, (g, W, H) => { g.fillStyle = '#f3ead8'; g.fillRect(0, 0, W, H);
+  g.fillStyle = '#1f4e79'; g.fillRect(24, 170, 208, 120); g.fillStyle = '#e0a526'; g.beginPath(); g.arc(150, 120, 62, 0, 7); g.fill();
+  g.fillStyle = '#c8442f'; g.beginPath(); g.moveTo(40, 290); g.lineTo(120, 150); g.lineTo(200, 290); g.fill();
+  g.strokeStyle = '#1b1b1b'; g.lineWidth = 6; g.beginPath(); g.moveTo(24, 60); g.lineTo(232, 60); g.stroke(); g.fillStyle = '#2f8f83'; g.fillRect(30, 76, 50, 50); });
+TX.fabric = cvTex(256, 256, (g, W, H) => { g.fillStyle = '#d98c6f'; g.fillRect(0, 0, W, H); for (let y = 0; y < H; y += 2) { g.fillStyle = 'rgba(120,50,30,' + (y % 4 ? .08 : .14) + ')'; g.fillRect(0, y, W, 1); } for (let x = 0; x < W; x += 2) { g.fillStyle = 'rgba(255,230,210,.07)'; g.fillRect(x, 0, 1, H); } }, true, [3, 3]);
+TX.sofa = cvTex(256, 256, (g, W, H) => { g.fillStyle = '#6d7ea8'; g.fillRect(0, 0, W, H); _seed = 2; for (let i = 0; i < 6000; i++) { g.fillStyle = 'rgba(' + (rnd() < .5 ? '20,25,50' : '220,230,255') + ',' + rnd() * .1 + ')'; g.fillRect(rnd() * W, rnd() * H, 2, 1); } }, true, [3, 3]);
+TX.grille = cvTex(256, 256, (g, W, H) => { g.fillStyle = '#3a3e48'; g.fillRect(0, 0, W, H); g.fillStyle = '#23262d'; for (let y = 4; y < H; y += 8) for (let x = (y / 8 % 2) * 4 + 4; x < W; x += 8) { g.beginPath(); g.arc(x, y, 2.2, 0, 7); g.fill(); } }, true, [6, 3]);
+TX.keys = cvTex(512, 192, (g, W, H) => { g.fillStyle = '#9aa1ab'; g.fillRect(0, 0, W, H); g.fillStyle = '#262a31'; const rows = [14, 14, 13, 12, 10];
+  rows.forEach((n, r) => { const kw = (W - 20) / 14.5; let x = 10 + (14 - n) * kw / 2; for (let i = 0; i < n; i++) { const w = (r === 4 && i === 4) ? kw * 4 : kw - 4; g.beginPath(); g.roundRect ? g.roundRect(x, 8 + r * 36, w, 30, 5) : g.rect(x, 8 + r * 36, w, 30); g.fill(); x += (r === 4 && i === 4) ? kw * 4 + 4 : kw; } }); });
+TX.cork = cvTex(128, 128, (g, W, H) => { g.fillStyle = '#b98a58'; g.fillRect(0, 0, W, H); _seed = 4; for (let i = 0; i < 1600; i++) { g.fillStyle = 'rgba(' + (rnd() < .5 ? '90,55,25' : '240,200,150') + ',' + rnd() * .5 + ')'; g.fillRect(rnd() * W, rnd() * H, 1 + rnd() * 2, 1 + rnd() * 2); } });
+TX.rug = cvTex(512, 512, (g, W) => { g.fillStyle = '#3f7f86'; g.fillRect(0, 0, W, W); const c = W / 2; [['#f2d9a0', 232, 10], ['#2f646a', 200, 30], ['#e9eef0', 150, 4], ['#d98c6f', 110, 14], ['#f2d9a0', 60, 6]].forEach(([col, r, lw]) => { g.strokeStyle = col; g.lineWidth = lw; g.beginPath(); g.arc(c, c, r, 0, 7); g.stroke(); });
+  _seed = 8; for (let i = 0; i < 8000; i++) { g.fillStyle = 'rgba(0,0,0,' + rnd() * .08 + ')'; g.fillRect(rnd() * W, rnd() * W, 1.5, 1.5); } });
+TX.steam = cvTex(64, 128, (g) => { for (let i = 0; i < 9; i++) { const y = 120 - i * 13, x = 32 + Math.sin(i * .9) * 10; const r = g.createRadialGradient(x, y, 0, x, y, 14); r.addColorStop(0, 'rgba(255,255,255,' + (.35 - i * .03) + ')'); r.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = r; g.fillRect(0, 0, 64, 128); } });
+
 /* ---------- world (built twice: the real room and the mirror copy) ---------- */
 let night = false;
 const PALETTE = {
-  day: { bg: 0xdfe8ee, wall: 0xf0e2d0, floor: 0xb98a5e, hemi: [0xffffff, 0x9a8a78, 1.05], sun: [0xfff2dd, 1.0], sky: 0x9fd4f0, lamp: .55 },
-  night: { bg: 0x070b16, wall: 0xcdbfae, floor: 0x9a7650, hemi: [0x5b6fa8, 0x241d2c, .55], sun: [0x6f86c8, .35], sky: 0x0a1230, lamp: 1.9 },
+  day: { bg: 0xdfe8ee, wall: 0xffffff, floor: 0xffffff, hemi: [0xf4f8ff, 0x8a7a68, 1.15], sun: [0xfff0da, 2.6], sky: 0x9fd4f0, lamp: 1.6, exp: 1.0 },
+  night: { bg: 0x070b16, wall: 0x9ea6b8, floor: 0xa7a3aa, hemi: [0x5b6fa8, 0x241d2c, .45], sun: [0x7f96d8, .55], sky: 0x0a1230, lamp: 5.5, exp: 1.1 },
 };
+const RH = 4.6, ZB = -3.5, ZF = 16, ZM = (ZB + ZF) / 2, DESK_Z = -1.9, TOP = .812, devY = .822;
+const FOOT = [[-1.75, -.35, .2, .2], [-.65, -.12, .5, .37], [.6, -.17, .42, .24], [1.25, 0, .22, .17], [1.8, -.32, .24, .24], [0, -.5, .2, .15]];
+const PROPS = { cube: { name: '魔方', r: .17, home: [-1.65, .3] }, cup: { name: '茶杯', r: .15, home: [.15, .3] }, frame: { name: '相框', r: .2, home: [1.35, -.45] } };
+const STICK = { U: 0xf4f4f0, D: 0xffd51f, F: 0x1fa34a, B: 0x1f5fd6, R: 0xd8282d, L: 0xff7a1a };
 
 function buildWorld(isMirror) {
   const scene = new THREE.Scene();
   const root = new THREE.Group(); scene.add(root);
   if (isMirror) root.scale.x = -1;
   const hemi = new THREE.HemisphereLight(0xffffff, 0x888888, 1); scene.add(hemi);
-  const sun = new THREE.DirectionalLight(0xffffff, 1); sun.position.set(-3, 6, 6); scene.add(sun);
-  const wallMat = lam(0xf0e2d0), floorMat = lam(0xb98a5e);
-  const wallTint = isMirror ? 0xd8f0f2 : null;
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(12, 9), floorMat); floor.rotation.x = -Math.PI / 2; floor.position.set(0, 0, 1); root.add(floor);
-  const back = new THREE.Mesh(new THREE.PlaneGeometry(12, 9), wallMat); back.position.set(0, 4.5, -3.5); root.add(back);
-  const left = new THREE.Mesh(new THREE.PlaneGeometry(9, 9), wallMat); left.rotation.y = Math.PI / 2; left.position.set(-6, 4.5, 1); root.add(left);
-  const right = new THREE.Mesh(new THREE.PlaneGeometry(9, 9), wallMat); right.rotation.y = -Math.PI / 2; right.position.set(6, 4.5, 1); root.add(right);
-  const skirtMat = lam(0xffffff); root.add(box(12, .14, .05, skirtMat, 0, .07, -3.47));
-  const rug = new THREE.Mesh(new THREE.CircleGeometry(2.1, 40), lam(isMirror ? 0x4a8d93 : 0x3f7f86)); rug.rotation.x = -Math.PI / 2; rug.position.set(0, .01, -.2); rug.scale.y = .62; root.add(rug);
-  const rug2 = new THREE.Mesh(new THREE.RingGeometry(1.5, 1.62, 40), lam(0xf2d9a0)); rug2.rotation.x = -Math.PI / 2; rug2.position.set(0, .012, -.2); rug2.scale.y = .62; root.add(rug2);
-  // desk
-  const woodD = lam(0x7a5434), woodL = lam(0xa9784a);
-  const desk = new THREE.Group(); desk.position.set(0, 0, -2.85); root.add(desk);
-  desk.add(box(3.4, .07, 1.0, woodL, 0, .8, 0));
-  for (const [x, z] of [[-1.6, -.42], [1.6, -.42], [-1.6, .42], [1.6, .42]]) desk.add(box(.07, .8, .07, woodD, x, .4, z));
-  desk.add(box(3.3, .06, .9, woodD, 0, .45, 0).translateY(-.0));
-  // plant
-  const plant = new THREE.Group(); plant.position.set(isMirror ? 3.9 : 5.0, 0, -2.6); root.add(plant);
-  plant.add(box(.4, .4, .4, lam(0xc9704f), 0, .2, 0));
-  for (let i = 0; i < 7; i++) { const l = new THREE.Mesh(new THREE.ConeGeometry(.12, .7, 6), lam(i % 2 ? 0x3f9a58 : 0x2f7d47)); const a = i / 7 * Math.PI * 2; l.position.set(Math.cos(a) * .12, .7, Math.sin(a) * .12); l.rotation.set(Math.sin(a) * .5, 0, -Math.cos(a) * .5); plant.add(l); }
-  // sofa
-  const sofa = new THREE.Group(); sofa.position.set(-4.3, 0, -1.2); sofa.rotation.y = Math.PI / 2 - .25; root.add(sofa);
-  const sm = lam(0x6d7ea8); sofa.add(box(2.2, .42, .9, sm, 0, .3, 0), box(2.2, .6, .22, sm, 0, .75, -.35), box(.22, .55, .9, sm, -1.1, .5, 0), box(.22, .55, .9, sm, 1.1, .5, 0));
-  // blob shadows
-  const blob = (x, z, s) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(s, s), new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, depthWrite: false })); m.rotation.x = -Math.PI / 2; m.position.set(x, .02, z); root.add(m); };
-  blob(0, -2.85, 4.2); blob(3.9, -2.9, 1.2); blob(-4.2, -1.4, 3);
+  const sun = new THREE.DirectionalLight(0xffffff, 1); sun.position.set(isMirror ? 4.5 : -4.5, 7.5, 5.5); scene.add(sun); sun.target.position.set(0, .6, -1.6); scene.add(sun.target);
+  sun.castShadow = true; sun.shadow.mapSize.set(1024, 1024); const sc = sun.shadow.camera; sc.left = -6.5; sc.right = 6.5; sc.top = 5; sc.bottom = -4; sc.near = 1; sc.far = 22; sun.shadow.bias = -.0004; sun.shadow.normalBias = .025; sun.shadow.radius = 4;
+  const wallMat = std(0xffffff, { map: TX.plaster, bumpMap: TX.plasterBump, bumpScale: .6, roughness: .94 });
+  const floorMat = std(0xffffff, { map: TX.floor, roughnessMap: TX.floorRough, bumpMap: TX.floorBump, bumpScale: 1.2, roughness: .55 });
+  const trimMat = std(0xf7f4ee, { roughness: .45 });
+  const skirtMat = trimMat;
+  const D = ZF - ZB;
+  const floor = at(new THREE.Mesh(new THREE.PlaneGeometry(12, D), floorMat), 0, 0, ZM); floor.rotation.x = -Math.PI / 2; root.add(floor);
+  root.add(at(new THREE.Mesh(new THREE.PlaneGeometry(12, RH), wallMat), 0, RH / 2, ZB));
+  const lw = at(new THREE.Mesh(new THREE.PlaneGeometry(D, RH), wallMat), -6, RH / 2, ZM); lw.rotation.y = Math.PI / 2; root.add(lw);
+  const rw = at(new THREE.Mesh(new THREE.PlaneGeometry(D, RH), wallMat), 6, RH / 2, ZM); rw.rotation.y = -Math.PI / 2; root.add(rw);
+  const ceil = at(new THREE.Mesh(new THREE.PlaneGeometry(12, D), std(0xf6f3ee, { roughness: .95, emissive: 0x8a857c, emissiveIntensity: .55 })), 0, RH, ZM); ceil.rotation.x = Math.PI / 2; ceil.userData.noCast = true; root.add(ceil);
+  // baseboards (踢脚线) + ceiling trim
+  root.add(at(new THREE.Mesh(new THREE.BoxGeometry(12, .16, .035), trimMat), 0, .08, ZB + .018), at(new THREE.Mesh(new THREE.BoxGeometry(12, .025, .05), trimMat), 0, .17, ZB + .025));
+  for (const s of [-1, 1]) { root.add(at(new THREE.Mesh(new THREE.BoxGeometry(.035, .16, D), trimMat), s * 5.982, .08, ZM), at(new THREE.Mesh(new THREE.BoxGeometry(.05, .025, D), trimMat), s * 5.975, .17, ZM));
+    root.add(at(new THREE.Mesh(new THREE.BoxGeometry(.07, .1, D), trimMat), s * 5.965, RH - .05, ZM), at(new THREE.Mesh(new THREE.BoxGeometry(.12, .03, D), trimMat), s * 5.94, RH - .115, ZM)); }
+  root.add(at(new THREE.Mesh(new THREE.BoxGeometry(12, .1, .07), trimMat), 0, RH - .05, ZB + .035), at(new THREE.Mesh(new THREE.BoxGeometry(12, .03, .12), trimMat), 0, RH - .115, ZB + .06));
+  // rug
+  const rug = at(new THREE.Mesh(new THREE.CircleGeometry(2.1, 64), std(0xffffff, { map: TX.rug, roughness: 1 })), 0, .006, .2); rug.rotation.x = -Math.PI / 2; rug.scale.y = .62; root.add(rug);
 
-  const things = {}; const proxies = []; const screens = [];
+  /* desk */
+  const desk = new THREE.Group(); desk.position.set(0, 0, DESK_Z); root.add(desk);
+  const oak = std(0xffffff, { map: TX.oak, roughness: .42 }); const oakDark = std(0xd9c2a6, { map: TX.oak, roughness: .5 });
+  const metal = std(0xc9ccd2, { metalness: 1, roughness: .28 }); const blackMetal = std(0x2a2d33, { metalness: .8, roughness: .4 });
+  desk.add(at(slab(4.2, 1.25, .045, .06, oak, .014), 0, TOP - .0225, 0));
+  for (const [x, z] of [[-1.98, -.52], [-1.98, .52]]) { const leg = at(rbox(.07, .07, TOP - .045, .01, blackMetal), x, (TOP - .045) / 2, z); leg.rotation.x = Math.PI / 2; desk.add(leg); }
+  desk.add(at(new THREE.Mesh(new THREE.BoxGeometry(.04, .04, 1.04), blackMetal), -1.98, .14, 0), at(new THREE.Mesh(new THREE.BoxGeometry(3.3, .04, .04), blackMetal), -.3, .62, -.56));
+  const carc = at(rbox(.72, TOP - .05, 1.12, .012, oakDark), 1.68, (TOP - .05) / 2, 0); desk.add(carc);
+  for (const [y, h] of [[.2, .32], [.56, .3]]) { desk.add(at(rbox(.64, h, .03, .012, oak), 1.68, y, .57)); const bar = at(cyl(.011, .011, .28, metal, 12), 1.68, y + h * .15, .615); bar.rotation.z = Math.PI / 2; desk.add(bar); for (const dx of [-.12, .12]) { const so = at(cyl(.008, .008, .04, metal, 8), 1.68 + dx, y + h * .15, .597); so.rotation.x = Math.PI / 2; desk.add(so); } }
+  desk.add(at(slab(2.5, .9, .012, .05, std(0xffffff, { map: TX.felt, roughness: .95 }), .003), -.4, TOP + .006, .0));
+
+  /* plant + sofa (decor) */
+  const plant = new THREE.Group(); plant.position.set(5.1, 0, -2.75); root.add(plant);
+  plant.add(lathe([[0, 0], [.2, 0], [.23, .05], [.27, .46], [.3, .5], [.27, .52], [.24, .48], [0, .48]], std(0xc9704f, { roughness: .8 }), 32));
+  plant.add(at(cyl(.24, .24, .02, std(0x3b2a1e, { roughness: 1 })), 0, .47, 0));
+  const leafM = std(0x2f8a4e, { roughness: .55, side: THREE.DoubleSide }), leafM2 = std(0x3fa463, { roughness: .55, side: THREE.DoubleSide });
+  _seed = 13; for (let i = 0; i < 16; i++) { const a = i / 16 * Math.PI * 2 + rnd(); const st = new THREE.Group(); st.position.y = .48; st.rotation.y = a; plant.add(st);
+    const tilt = .35 + rnd() * .55, len = .5 + rnd() * .45; const stem = at(cyl(.008, .01, len, std(0x3d6b2c), 6), 0, len / 2, 0); const sg = new THREE.Group(); sg.rotation.z = tilt; sg.add(stem); st.add(sg);
+    const leaf = at(new THREE.Mesh(new THREE.SphereGeometry(.12, 12, 8), i % 2 ? leafM : leafM2), 0, len + .08, 0); leaf.scale.set(.9, 1.5, .22); sg.add(leaf); }
+  const sofa = new THREE.Group(); sofa.position.set(4.95, 0, .9); sofa.rotation.y = -Math.PI / 2; root.add(sofa);
+  const sm = std(0xffffff, { map: TX.sofa, roughness: .9 });
+  sofa.add(at(rbox(2.3, .3, .95, .06, sm), 0, .32, 0), at(rbox(2.3, .62, .24, .08, sm), 0, .74, -.36), at(rbox(.24, .52, .95, .08, sm), -1.12, .52, 0), at(rbox(.24, .52, .95, .08, sm), 1.12, .52, 0));
+  for (const x of [-.5, .5]) sofa.add(at(rbox(.98, .14, .72, .06, sm), x, .54, .08), at(rbox(.9, .48, .14, .07, sm), x, .82, -.2));
+  for (const [x, z] of [[-1.05, -.38], [1.05, -.38], [-1.05, .38], [1.05, .38]]) sofa.add(at(cyl(.025, .018, .17, oakDark, 10), x, .085, z));
+
+  const things = {}; const proxies = []; const screens = []; const props = {};
   const addProxy = (key, g, cx, cy, cz, sx, sy, sz) => {
     const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), new THREE.MeshBasicMaterial({ color: 0x7fe8ff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
-    m.position.set(cx, cy, cz); m.userData.key = key; g.add(m); proxies.push(m);
+    m.position.set(cx, cy, cz); m.userData.key = key; m.userData.proxy = true; g.add(m); proxies.push(m);
     const e = new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry), new THREE.LineBasicMaterial({ color: 0xbff6ff, transparent: true, opacity: 0 })); m.add(e); m.userData.edge = e; return m;
   };
 
-  /* lamp */
+  /* 台灯: weighted base, jointed arm, bevelled shade, glowing bulb + real light */
   {
-    const g = new THREE.Group(); g.position.set(isMirror ? -2.35 : -3.0, 0, -2.75); root.add(g);
-    g.add(box(.5, .05, .5, lam(0x2d2f36), 0, .025, 0)); const pole = new THREE.Mesh(new THREE.CylinderGeometry(.03, .03, 1.5, 8), lam(0x2d2f36)); pole.position.y = .8; g.add(pole);
-    const shadeMat = lam(0xf6e7c6, { side: THREE.DoubleSide, emissive: 0xffb84d, emissiveIntensity: 0 });
-    const shade = new THREE.Mesh(new THREE.CylinderGeometry(.24, .38, .46, 20, 1, true), shadeMat); shade.position.y = 1.75; g.add(shade);
-    const bulb = new THREE.Mesh(new THREE.SphereGeometry(.09, 12, 8), new THREE.MeshBasicMaterial({ color: 0x555555 })); bulb.position.y = 1.7; g.add(bulb);
-    const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xffc468, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false })); glow.position.y = 1.7; glow.scale.set(2.6, 2.6, 1); g.add(glow);
-    const pl = new THREE.PointLight(0xffb866, 0, 9, 1.6); pl.position.set(0, 1.7, .35); g.add(pl);
+    const g = new THREE.Group(); g.position.set(-1.75, devY, -.35); desk.add(g);
+    const lm = std(0x2c3038, { metalness: .7, roughness: .35 }), brass = std(0xc9a25a, { metalness: 1, roughness: .3 });
+    g.add(lathe([[0, 0], [.16, 0], [.175, .012], [.17, .04], [.12, .055], [.04, .06], [0, .06]], lm, 40));
+    const joint = (r) => new THREE.Mesh(new THREE.SphereGeometry(r, 16, 12), brass);
+    const armA = new THREE.Group(); armA.position.y = .07; armA.rotation.z = -.22; g.add(armA); armA.add(joint(.028));
+    armA.add(at(cyl(.014, .014, .68, lm, 12), 0, .34, 0), at(cyl(.004, .004, .6, metal, 6), .03, .34, 0));
+    const armB = new THREE.Group(); armB.position.y = .68; armB.rotation.z = -1.3; armA.add(armB); armB.add(joint(.026));
+    armB.add(at(cyl(.012, .012, .34, lm, 12), 0, .17, 0));
+    const head = new THREE.Group(); head.position.y = .34; head.rotation.z = -1.0; armB.add(head); head.add(joint(.024));
+    const shadeMat = std(0x2f6f73, { metalness: .4, roughness: .4, side: THREE.DoubleSide, emissive: 0xffb84d, emissiveIntensity: 0 });
+    head.add(lathe([[.03, .01], [.045, .03], [.06, .07], [.12, .19], [.135, .205], [.128, .21]], shadeMat, 36));
+    const bulb = at(new THREE.Mesh(new THREE.SphereGeometry(.045, 16, 12), new THREE.MeshBasicMaterial({ color: 0x555555 })), 0, .13, 0); head.add(bulb);
+    const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xffc468, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false })); glow.position.y = .16; glow.scale.set(.9, .9, 1); head.add(glow);
+    const pl = new THREE.PointLight(0xffb866, 0, 0, 2); pl.position.set(0, .2, 0); head.add(pl);
     const t = { key: 'lamp', name: '台灯', group: g, state: false, level: 0, lv: 0, kick: 0,
       apply(on, uv, level) { this.level = level != null ? level : (on ? 1 : 0); this.state = this.level > 0; this.kick = reduced ? 0 : 1; },
       update(dt) { this.lv = damp(this.lv, this.level, 9, dt); this.kick = Math.max(0, this.kick - dt * 2.2);
-        shadeMat.emissiveIntensity = this.lv * 1.1; bulb.material.color.setRGB(lerp(.33, 1, this.lv), lerp(.33, .85, this.lv), lerp(.33, .5, this.lv));
-        glow.material.opacity = this.lv * (night ? .8 : .35); pl.intensity = this.lv * PALETTE[night ? 'night' : 'day'].lamp * (isMirror ? .6 : 1);
-        g.scale.setScalar(1 + Math.sin(this.kick * Math.PI) * .07); },
-      pos() { return new THREE.Vector3(0, 1.7, 0).applyMatrix4(g.matrixWorld); } };
-    things.lamp = t; addProxy('lamp', g, 0, 1.0, 0, 1.0, 2.1, .9);
+        shadeMat.emissiveIntensity = this.lv * .35; bulb.material.color.setRGB(lerp(.33, 1, this.lv), lerp(.33, .88, this.lv), lerp(.33, .6, this.lv));
+        glow.material.opacity = this.lv * (night ? .9 : .5); pl.intensity = this.lv * PALETTE[night ? 'night' : 'day'].lamp * (isMirror ? .8 : 1);
+        armB.rotation.z = -1.3 + Math.sin(this.kick * Math.PI) * .09; head.rotation.z = -1.0 - Math.sin(this.kick * Math.PI) * .12; },
+      pos() { return bulb.getWorldPosition(new THREE.Vector3()); } };
+    things.lamp = t; addProxy('lamp', g, .25, .45, 0, .75, .9, .45);
   }
-  /* window + curtain */
+  /* window: frame, sill, mullions, rod, pleated curtains */
   {
-    const g = new THREE.Group(); g.position.set(isMirror ? 2.35 : 3.75, 2.5, -3.46); root.add(g);
-    const skyMat = new THREE.MeshBasicMaterial({ color: 0x9fd4f0 }); g.add(new THREE.Mesh(new THREE.PlaneGeometry(1.1, 1.9), skyMat));
-    const sc = document.createElement('canvas'); sc.width = 64; sc.height = 112; const sx = sc.getContext('2d'); let sd = 7; for (let i = 0; i < 26; i++) { sd = (sd * 9301 + 49297) % 233280; const a = sd / 233280; sd = (sd * 9301 + 49297) % 233280; const b = sd / 233280; sx.fillStyle = `rgba(255,255,255,${.4 + .5 * a})`; sx.fillRect(a * 64, b * 112, 1.5, 1.5); }
-    const stars = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 1.9), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(sc), transparent: true, opacity: 0 })); stars.position.z = .002; g.add(stars);
-    const fm = lam(0xffffff); g.add(box(1.3, .1, .09, fm, 0, .98, .02), box(1.3, .1, .09, fm, 0, -.98, .03), box(.1, 2.06, .09, fm, -.6, 0, .02), box(.1, 2.06, .09, fm, .6, 0, .02), box(.05, 1.9, .05, fm, 0, 0, .03), box(1.1, .05, .05, fm, 0, 0, .03));
-    const rod = new THREE.Mesh(new THREE.CylinderGeometry(.03, .03, 1.9, 8), lam(0x3a3a40)); rod.rotation.z = Math.PI / 2; rod.position.set(0, 1.17, .22); g.add(rod);
-    const cmat = lam(0xd98c6f, { side: THREE.DoubleSide });
-    const mk = (s) => { const geo = new THREE.PlaneGeometry(1, 2.2, 14, 1); const p = geo.attributes.position; for (let i = 0; i < p.count; i++) p.setZ(i, Math.sin((p.getX(i) + .5) * Math.PI * 7) * .045); geo.computeVertexNormals(); const m = new THREE.Mesh(geo, cmat); m.position.set(0, -.0, .24); m.userData.s = s; g.add(m); return m; };
+    const g = new THREE.Group(); g.position.set(3.4, 2.3, ZB + .01); root.add(g);
+    const skyMat = new THREE.MeshBasicMaterial({ color: 0x9fd4f0 }); g.add(new THREE.Mesh(new THREE.PlaneGeometry(1.36, 1.86), skyMat));
+    const sc2 = document.createElement('canvas'); sc2.width = 64; sc2.height = 112; const sx = sc2.getContext('2d'); _seed = 17; for (let i = 0; i < 30; i++) { const a = rnd(), b = rnd(); sx.fillStyle = 'rgba(255,255,255,' + (.4 + .5 * rnd()) + ')'; sx.fillRect(a * 64, b * 112, 1.5, 1.5); }
+    const stars = new THREE.Mesh(new THREE.PlaneGeometry(1.36, 1.86), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(sc2), transparent: true, opacity: 0 })); stars.position.z = .002; g.add(stars);
+    const glass = at(new THREE.Mesh(new THREE.PlaneGeometry(1.36, 1.86), new THREE.MeshPhysicalMaterial({ color: 0xffffff, transparent: true, opacity: .12, roughness: .05, metalness: 0 })), 0, 0, .03); glass.userData.noCast = true; g.add(glass);
+    const fm = std(0xfbfaf7, { roughness: .4 });
+    g.add(at(new THREE.Mesh(frameGeo(1.56, 2.06, 1.36, 1.86, .1, .012), fm), 0, 0, .05));
+    g.add(at(new THREE.Mesh(new THREE.BoxGeometry(.045, 1.86, .05), fm), 0, 0, .04), at(new THREE.Mesh(new THREE.BoxGeometry(1.36, .045, .05), fm), 0, .2, .04));
+    g.add(at(rbox(1.78, .05, .24, .01, fm), 0, -1.06, .12), at(new THREE.Mesh(new THREE.BoxGeometry(1.6, .08, .03), fm), 0, -1.12, .02));
+    const rod = at(cyl(.016, .016, 2.1, blackMetal, 10), 0, 1.2, .26); rod.rotation.z = Math.PI / 2; g.add(rod);
+    for (const s of [-1, 1]) { g.add(at(new THREE.Mesh(new THREE.SphereGeometry(.035, 12, 8), blackMetal), s * 1.07, 1.2, .26), at(cyl(.008, .008, .25, blackMetal, 6), s * .95, 1.2, .13)); g.children[g.children.length - 1].rotation.x = Math.PI / 2; }
+    const cmat = std(0xffffff, { map: TX.fabric, side: THREE.DoubleSide, roughness: .92 });
+    const mk = (s) => { const geo = new THREE.PlaneGeometry(1, 2.36, 40, 6); const p = geo.attributes.position; for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i); p.setZ(i, Math.sin((x + .5) * Math.PI * 9) * .05 * (1 + (1.18 - y) * .08)); } geo.computeVertexNormals(); const m = new THREE.Mesh(geo, cmat); m.position.set(0, -.02, .26); m.userData.s = s; g.add(m); return m; };
     const pa = mk(-1), pb = mk(1);
     const t = { key: 'curtain', name: '窗帘', group: g, state: false, o: 0, kick: 0,
       apply(open) { this.state = open; this.kick = reduced ? 0 : 1; },
       update(dt) { this.o = damp(this.o, this.state ? 1 : 0, 4.5, dt); this.kick = Math.max(0, this.kick - dt * 2);
-        const w = .62 * (1 - .68 * this.o); for (const m of [pa, pb]) { m.scale.x = w; m.position.x = m.userData.s * (.62 - w / 2); }
-        const N = night; skyMat.color.setHex(PALETTE[N ? 'night' : 'day'].sky); stars.material.opacity = N ? 1 : 0; },
+        const w = .84 * (1 - .74 * this.o); for (const m of [pa, pb]) { m.scale.x = w; m.position.x = m.userData.s * (.86 - w / 2); }
+        skyMat.color.setHex(PALETTE[night ? 'night' : 'day'].sky); stars.material.opacity = night ? 1 : 0; },
       pos() { return new THREE.Vector3(0, 0, .3).applyMatrix4(g.matrixWorld); } };
     t.pa = pa; t.pb = pb; t.apply(false); t.o = 0;
-    things.curtain = t; addProxy('curtain', g, 0, .05, .25, 1.45, 2.35, .3);
+    things.curtain = t; addProxy('curtain', g, 0, .05, .25, 1.75, 2.4, .3);
   }
-  /* air conditioner on the back wall */
+  /* 空调: rounded body, front panel, louvers, LED */
   {
-    const g = new THREE.Group(); g.position.set(isMirror ? -2.3 : -4.0, isMirror ? 3.15 : 3.45, -3.32); root.add(g);
-    g.add(box(1.25, .34, .26, lam(0xf4f6f8), 0, 0, 0)); g.add(box(1.18, .035, .02, lam(0xc9cfd5), 0, -.12, .135));
-    const ledM = new THREE.MeshBasicMaterial({ color: 0x333344 }); const led = new THREE.Mesh(new THREE.CircleGeometry(.03, 12), ledM); led.position.set(.48, .06, .132); g.add(led);
+    const g = new THREE.Group(); g.position.set(-1.35, 3.95, ZB + .16); root.add(g);
+    g.add(rbox(1.3, .36, .28, .07, std(0xf4f6f8, { roughness: .35 })));
+    g.add(at(rbox(1.24, .22, .02, .03, std(0xfbfcfd, { roughness: .2 })), 0, .045, .14));
+    for (let i = 0; i < 5; i++) g.add(at(new THREE.Mesh(new THREE.BoxGeometry(1.1, .008, .03), std(0xc9cfd5)), 0, -.1 - i * .012, .125));
+    const flap = at(new THREE.Mesh(new THREE.BoxGeometry(1.12, .035, .012), std(0xe3e7ea)), 0, -.15, .15); g.add(flap);
+    const ledM = new THREE.MeshBasicMaterial({ color: 0x333344 }); const led = at(new THREE.Mesh(new THREE.CircleGeometry(.018, 16), ledM), .5, .05, .152); g.add(led);
     const flows = []; for (let i = 0; i < 4; i++) { const f = new THREE.Mesh(new THREE.PlaneGeometry(1.0, .07), new THREE.MeshBasicMaterial({ color: 0x8fdcff, transparent: true, opacity: 0, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false })); f.rotation.x = -.9; g.add(f); flows.push(f); }
     const t = { key: 'ac', name: '空调', group: g, state: false, lv: 0, ph: 0, kick: 0,
       apply(on) { this.state = on; this.kick = reduced ? 0 : 1; },
       update(dt) { this.lv = damp(this.lv, this.state ? 1 : 0, 6, dt); this.ph += dt; this.kick = Math.max(0, this.kick - dt * 2.4);
-        ledM.color.setRGB(.2 + .2 * this.lv, .2 + .7 * this.lv, .27 + .73 * this.lv);
+        ledM.color.setRGB(.2 + .2 * this.lv, .2 + .7 * this.lv, .27 + .73 * this.lv); flap.rotation.x = this.lv * .7; flap.position.z = .15 + this.lv * .02;
         flows.forEach((f, i) => { const p = (this.ph * .6 + i / 4) % 1; f.position.set(0, -.22 - p * .85, .2 + p * .5); f.scale.x = 1 + p * .5; f.material.opacity = this.lv * (1 - p) * .6; });
         g.scale.setScalar(1 + Math.sin(this.kick * Math.PI) * .05); },
       pos() { return new THREE.Vector3(0, 0, .2).applyMatrix4(g.matrixWorld); } };
     things.ac = t; addProxy('ac', g, 0, -.2, .15, 1.45, .8, .5);
   }
   /* devices on the desk */
-  const dark = lam(0x20242c), mid = lam(0x3a3f4a);
-  const devY = .835;
+  const alu = std(0xb8bdc4, { metalness: .85, roughness: .32 }), graphite = std(0x2a2e36, { metalness: .5, roughness: .35 }), bezel = std(0x0d0f13, { roughness: .2 });
   const mkDevice = (key, name, x, z, build, sw, sh, proxy) => {
     const g = new THREE.Group(); g.position.set(x, devY, z); desk.add(g);
     const scr = new Screen(sw, sh); screens.push(scr); const part = build(g, scr);
     const t = { key, name, group: g, screen: scr, state: false, kick: 0,
       apply(on, uv) { this.state = on; scr.T.awake = on ? 1 : 0; if (on) scr.ripple(uv ? uv.x : .5, uv ? uv.y : .5); else scr.ripples.length = 0; this.kick = reduced ? 0 : 1; },
       tap(uv) { scr.ripple(uv ? uv.x : .5, uv ? uv.y : .5); this.kick = reduced ? 0 : Math.max(this.kick, .7); },
-      update(dt) { this.kick = Math.max(0, this.kick - dt * 2.6); g.position.y = devY + Math.sin(this.kick * Math.PI) * .035; scr.update(dt); },
+      update(dt) { this.kick = Math.max(0, this.kick - dt * 2.6); g.position.y = devY + Math.sin(this.kick * Math.PI) * .03; scr.update(dt); },
       pos() { return new THREE.Vector3(0, part.h, 0).applyMatrix4(g.matrixWorld); } };
     things[key] = t; addProxy(key, g, proxy[0], proxy[1], proxy[2], proxy[3], proxy[4], proxy[5]); return t;
   };
-  mkDevice('laptop', '电脑', -1.1, .05, (g, s) => {
-    g.add(box(1.0, .035, .7, mid, 0, .018, 0)); const lid = new THREE.Group(); lid.position.set(0, .035, -.33); lid.rotation.x = -.3; g.add(lid);
-    lid.add(box(1.0, .66, .03, dark, 0, .33, 0)); s.mesh.position.set(0, .33, .02); lid.add(s.mesh); return { h: .5 };
-  }, .9, .56, [0, .42, 0, 1.2, .95, .9]);
-  mkDevice('tablet', '平板', -.05, .12, (g, s) => {
-    const p = new THREE.Group(); p.position.set(0, 0, -.1); p.rotation.x = -.32; g.add(p);
-    p.add(box(.84, .6, .035, dark, 0, .3, 0)); s.mesh.position.set(0, .3, .02); p.add(s.mesh); g.add(box(.5, .03, .22, mid, 0, .015, -.08)); return { h: .45 };
-  }, .76, .52, [0, .33, 0, 1.0, .75, .6]);
-  mkDevice('phone', '手机', .8, .2, (g, s) => {
-    const p = new THREE.Group(); p.rotation.x = -.3; g.add(p);
-    p.add(box(.4, .78, .04, dark, 0, .39, 0)); s.mesh.position.set(0, .39, .022); p.add(s.mesh); return { h: .4 };
-  }, .35, .7, [0, .4, 0, .65, .95, .5]);
-  /* speaker */
+  mkDevice('laptop', '电脑', -.65, -.05, (g, s) => {
+    g.add(at(slab(.95, .66, .026, .03, alu, .006), 0, .013, 0));
+    const kb = at(new THREE.Mesh(new THREE.PlaneGeometry(.8, .28), std(0xffffff, { map: TX.keys, roughness: .6 })), 0, .0265, -.09); kb.rotation.x = -Math.PI / 2; g.add(kb);
+    const tp = at(new THREE.Mesh(new THREE.PlaneGeometry(.3, .17), std(0xa8adb4, { metalness: .6, roughness: .25 })), 0, .0265, .19); tp.rotation.x = -Math.PI / 2; g.add(tp);
+    const hinge = at(cyl(.012, .012, .8, graphite, 12), 0, .028, -.322); hinge.rotation.z = Math.PI / 2; g.add(hinge);
+    const lid = new THREE.Group(); lid.position.set(0, .028, -.325); lid.rotation.x = -.26; g.add(lid);
+    lid.add(at(rbox(.95, .62, .016, .03, alu, .004), 0, .31, -.008), at(new THREE.Mesh(new THREE.PlaneGeometry(.92, .59), bezel), 0, .31, .0005));
+    s.mesh.position.set(0, .315, .002); lid.add(s.mesh); return { h: .48 };
+  }, .84, .52, [0, .3, -.05, 1.1, .75, .8]);
+  mkDevice('tablet', '平板', .6, -.15, (g, s) => {
+    const p = new THREE.Group(); p.position.set(0, .015, .02); p.rotation.x = -.34; g.add(p);
+    p.add(at(rbox(.8, .56, .02, .045, graphite, .005), 0, .28, -.01), at(new THREE.Mesh(new THREE.PlaneGeometry(.77, .53), bezel), 0, .28, .0006));
+    s.mesh.position.set(0, .28, .0015); p.add(s.mesh);
+    const back = at(rbox(.5, .4, .012, .02, std(0x46505e, { roughness: .7 })), 0, .2, -.17); back.rotation.x = .55; g.add(back);
+    g.add(at(slab(.82, .06, .03, .015, std(0x46505e, { roughness: .7 })), 0, .015, .02)); return { h: .42 };
+  }, .72, .48, [0, .27, -.05, .95, .65, .55]);
+  mkDevice('phone', '手机', 1.25, 0, (g, s) => {
+    g.add(at(slab(.26, .2, .03, .02, std(0x46505e, { roughness: .7 })), 0, .015, .02));
+    const p = new THREE.Group(); p.position.set(0, .03, 0); p.rotation.x = -.3; g.add(p);
+    p.add(at(rbox(.34, .68, .028, .06, bezel, .006), 0, .34, -.004), at(rbox(.12, .12, .01, .03, graphite, .003), -.08, .58, -.022));
+    s.mesh.position.set(0, .34, .0112); p.add(s.mesh); return { h: .38 };
+  }, .3, .62, [0, .36, 0, .45, .8, .4]);
+  /* 音箱: rounded body, fabric grille, LED ring cap */
   {
-    const g = new THREE.Group(); g.position.set(1.4, devY, .05); desk.add(g);
-    const body = new THREE.Mesh(new THREE.CylinderGeometry(.24, .26, .72, 20), lam(0x383c46)); body.position.y = .36; g.add(body);
-    const cap = new THREE.Mesh(new THREE.CylinderGeometry(.245, .245, .03, 20), lam(0x1f2229)); cap.position.y = .735; g.add(cap);
+    const g = new THREE.Group(); g.position.set(1.8, devY, -.32); desk.add(g);
+    g.add(lathe([[0, 0], [.17, 0], [.19, .015], [.2, .05], [.2, .58], [.185, .62], [0, .62]], std(0xffffff, { map: TX.grille, roughness: .9 }), 40));
+    g.add(at(cyl(.175, .175, .012, graphite, 40), 0, .624, 0));
+    const ledRingM = std(0x222630, { emissive: 0xc08cff, emissiveIntensity: 0 }); const ledRing = at(new THREE.Mesh(new THREE.TorusGeometry(.12, .008, 8, 40), ledRingM), 0, .632, 0); ledRing.rotation.x = Math.PI / 2; g.add(ledRing);
     const wooferMat = new THREE.MeshBasicMaterial({ color: 0x15171c });
-    const woofer = new THREE.Mesh(new THREE.CircleGeometry(.14, 24), wooferMat); woofer.position.set(0, .34, .25); g.add(woofer);
-    const wRing = new THREE.Mesh(new THREE.RingGeometry(.14, .17, 24), new THREE.MeshBasicMaterial({ color: 0x2b2e36, side: THREE.DoubleSide })); wRing.position.set(0, .34, .252); g.add(wRing);
-    const rings = []; for (let i = 0; i < 3; i++) { const r = new THREE.Mesh(new THREE.RingGeometry(.9, 1, 40), new THREE.MeshBasicMaterial({ color: 0xc08cff, transparent: true, opacity: 0, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false })); r.position.set(0, .34, .28); g.add(r); rings.push(r); }
+    const woofer = at(new THREE.Mesh(new THREE.CircleGeometry(.1, 32), wooferMat), 0, .3, .203); g.add(woofer);
+    const wRing = at(new THREE.Mesh(new THREE.RingGeometry(.1, .125, 32), new THREE.MeshBasicMaterial({ color: 0x2b2e36, side: THREE.DoubleSide })), 0, .3, .204); g.add(wRing);
+    const rings = []; for (let i = 0; i < 3; i++) { const r = new THREE.Mesh(new THREE.RingGeometry(.9, 1, 40), new THREE.MeshBasicMaterial({ color: 0xc08cff, transparent: true, opacity: 0, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false })); r.position.set(0, .3, .23); g.add(r); rings.push(r); }
     const t = { key: 'speaker', name: '音箱', group: g, state: false, kick: 0, lv: 0, ph: 0,
       apply(on) { this.state = on; this.kick = reduced ? 0 : 1; },
       update(dt) { this.kick = Math.max(0, this.kick - dt * 2.4); this.lv = damp(this.lv, this.state ? 1 : 0, 8, dt); this.ph += dt;
-        const beat = this.lv * (.5 + .5 * Math.sin(this.ph * 9)); woofer.scale.setScalar(1 + beat * .12); wooferMat.color.setRGB(.08 + .45 * this.lv * (.4 + beat * .6), .09 + .2 * this.lv, .11 + .75 * this.lv * (.4 + beat * .6));
-        rings.forEach((r, i) => { const p = ((this.ph * .75 + i / 3) % 1); r.scale.setScalar(.06 + p * .5); r.material.opacity = this.lv * (1 - p) * .9; });
+        const beat = this.lv * (.5 + .5 * Math.sin(this.ph * 9)); woofer.scale.setScalar(1 + beat * .12); wooferMat.color.setRGB(.08 + .45 * this.lv * (.4 + beat * .6), .09 + .2 * this.lv, .11 + .75 * this.lv * (.4 + beat * .6)); ledRingM.emissiveIntensity = this.lv * 2.2;
+        rings.forEach((r, i) => { const p = ((this.ph * .75 + i / 3) % 1); r.scale.setScalar(.05 + p * .4); r.material.opacity = this.lv * (1 - p) * .9; });
         g.scale.setScalar(1 + Math.sin(this.kick * Math.PI) * .06); },
-      pos() { return new THREE.Vector3(0, .5, .1).applyMatrix4(g.matrixWorld); } };
-    things.speaker = t; addProxy('speaker', g, 0, .38, 0, .75, .95, .75);
+      pos() { return new THREE.Vector3(0, .45, .1).applyMatrix4(g.matrixWorld); } };
+    things.speaker = t; addProxy('speaker', g, 0, .32, 0, .5, .7, .5);
   }
 
-  const world = { scene, root, things, proxies, screens, hemi, sun, wallMat, floorMat, skirtMat,
+  /* ---- movable props: 魔方 / 茶杯 / 相框 ---- */
+  { // 3x3x3 Rubik's cube: 27 bevelled cubies + glossy stickers
+    const g = new THREE.Group(); desk.add(g); const S = .076, GAP = .0035, P = S + GAP;
+    const cubieGeo = rboxGeo(S, S, S, .012, .006), plastic = std(0x111216, { roughness: .4 });
+    const stG = new THREE.ShapeGeometry(rrShape(S * .8, S * .8, .01), 4); const stM = {}; for (const k in STICK) stM[k] = new THREE.MeshPhysicalMaterial({ color: STICK[k], roughness: .22, clearcoat: .8, clearcoatRoughness: .15 });
+    const base = new THREE.Group(); base.position.y = P * 1.5 - GAP / 2; g.add(base); const top = new THREE.Group(); top.position.y = P * 1.5 - GAP / 2; g.add(top);
+    const FACES = [['R', 1, 0, 0], ['L', -1, 0, 0], ['U', 0, 1, 0], ['D', 0, -1, 0], ['F', 0, 0, 1], ['B', 0, 0, -1]];
+    for (let x = -1; x <= 1; x++) for (let y = -1; y <= 1; y++) for (let z = -1; z <= 1; z++) {
+      const c = new THREE.Group(); c.position.set(x * P, y * P, z * P); (y === 1 ? top : base).add(c); c.add(new THREE.Mesh(cubieGeo, plastic));
+      for (const [f, nx, ny, nz] of FACES) { if ((nx && nx !== x) || (ny && ny !== y) || (nz && nz !== z)) continue; const st = new THREE.Mesh(stG, stM[f]); st.position.set(nx, ny, nz).multiplyScalar(S / 2 + .0009); st.lookAt(st.position.clone().multiplyScalar(2)); c.add(st); } }
+    props.cube = { group: g, layer: top }; addProxy('cube', g, 0, .12, 0, .3, .26, .3);
+  }
+  { // ceramic teacup on a coaster with steam
+    const g = new THREE.Group(); desk.add(g);
+    g.add(at(cyl(.115, .115, .012, std(0xffffff, { map: TX.cork, roughness: .95 }), 40), 0, .006, 0));
+    const cer = new THREE.MeshPhysicalMaterial({ color: 0xf3efe8, roughness: .18, clearcoat: 1, clearcoatRoughness: .08 });
+    const body = lathe([[0, .012], [.062, .012], [.07, .018], [.074, .05], [.083, .12], [.087, .148], [.085, .152], [.079, .148], [.073, .12], [.064, .05], [.058, .026], [0, .026]], cer, 48); g.add(body);
+    const band = at(new THREE.Mesh(new THREE.CylinderGeometry(.0805, .0785, .012, 48, 1, true), std(0x2f6f9a, { roughness: .3 })), 0, .1, 0); band.scale.setScalar(1.012); g.add(band);
+    const handle = at(new THREE.Mesh(new THREE.TorusGeometry(.036, .009, 12, 24, Math.PI), cer), .082, .085, 0); handle.rotation.z = -Math.PI / 2; g.add(handle);
+    const tea = at(new THREE.Mesh(new THREE.CircleGeometry(.074, 40), new THREE.MeshPhysicalMaterial({ color: 0x8a4a12, roughness: .05, clearcoat: 1 })), 0, .128, 0); tea.rotation.x = -Math.PI / 2; g.add(tea);
+    const steam = []; for (let i = 0; i < 3; i++) { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: TX.steam, transparent: true, opacity: 0, depthWrite: false })); s.scale.set(.09, .2, 1); s.position.set((i - 1) * .025, .25, 0); g.add(s); steam.push(s); }
+    props.cup = { group: g, steam }; addProxy('cup', g, 0, .09, 0, .26, .22, .26);
+  }
+  { // photo frame: mitered walnut frame, artwork, glass, kickstand
+    const g = new THREE.Group(); desk.add(g); const tilt = new THREE.Group(); tilt.position.y = .0; tilt.rotation.x = -.2; g.add(tilt);
+    const wm = std(0xffffff, { map: TX.walnutFrame, roughness: .45 });
+    tilt.add(at(new THREE.Mesh(frameGeo(.32, .4, .23, .31, .03, .007), wm), 0, .2, 0));
+    tilt.add(at(new THREE.Mesh(new THREE.PlaneGeometry(.23, .31), std(0xffffff, { map: TX.art, roughness: .8 })), 0, .2, -.004));
+    const gl = at(new THREE.Mesh(new THREE.PlaneGeometry(.23, .31), new THREE.MeshPhysicalMaterial({ color: 0xffffff, transparent: true, opacity: .14, roughness: .03 })), 0, .2, .006); gl.userData.noCast = true; tilt.add(gl);
+    tilt.add(at(new THREE.Mesh(new THREE.BoxGeometry(.3, .38, .006), std(0x3a2a1e)), 0, .2, -.012));
+    const ks = at(new THREE.Mesh(new THREE.BoxGeometry(.05, .3, .008), std(0x3a2a1e)), 0, .14, -.08); ks.rotation.x = .48; g.add(ks);
+    props.frame = { group: g, tilt }; addProxy('frame', g, 0, .2, -.02, .36, .44, .22);
+  }
+  for (const k in PROPS) { props[k].group.position.set(PROPS[k].home[0], devY, PROPS[k].home[1]); }
+
+  // shadows + material registry
+  const meshes = [];
+  root.traverse((o) => { if (!o.isMesh || o.userData.proxy) return; if (o.material.isMeshBasicMaterial) return;
+    o.castShadow = !o.userData.noCast; o.receiveShadow = true; o.userData.pbr = o.material; meshes.push(o); });
+  floor.castShadow = false;
+
+  const world = { scene, root, desk, things, props, proxies, screens, hemi, sun, wallMat, floorMat, skirtMat, meshes,
     theme() { const P = PALETTE[night ? 'night' : 'day']; hemi.color.setHex(P.hemi[0]); hemi.groundColor.setHex(P.hemi[1]); hemi.intensity = P.hemi[2]; sun.color.setHex(P.sun[0]); sun.intensity = P.sun[1];
-      wallMat.color.setHex(isMirror ? (night ? 0xbcc9d0 : 0xe4eeee) : P.wall); floorMat.color.setHex(P.floor); scene.background = new THREE.Color(isMirror ? (night ? 0x0b1424 : 0xd5e6ea) : P.bg); },
+      wallMat.color.setHex(isMirror ? (night ? 0x9fb0bc : 0xe2f0f2) : P.wall); floorMat.color.setHex(isMirror ? (night ? 0xa3aab4 : 0xeef6f6) : P.floor); scene.background = new THREE.Color(isMirror ? (night ? 0x0b1424 : 0xd5e6ea) : P.bg); },
     update(dt) { for (const k in things) things[k].update(dt); } };
   world.theme(); return world;
 }
@@ -235,54 +390,107 @@ const mirror = buildWorld(true);
 const mirrorNames = Object.keys(mirror.things);
 real.proxies.forEach((p) => { p.visible = false; }); // pick proxies only matter inside the mirror
 
-/* ---------- mirror (render target shown on the wall) ---------- */
-const MW = 4.4, MH = 2.75, MY = 2.75, MZ = -3.455;
-const RT_W = isTouch ? 640 : 800, RT_H = Math.round(RT_W * MH / MW);
-const rt = new THREE.WebGLRenderTarget(RT_W, RT_H, { samples: 4 });
-const mcam = new THREE.PerspectiveCamera(2 * Math.atan(1.8 / 10) * 180 / Math.PI, MW / MH, .5, 40);
-mcam.position.set(0, 1.8, 7.5); mcam.lookAt(0, 1.8, -2.5); mcam.updateMatrixWorld();
-const mirrorMat = new THREE.MeshBasicMaterial({ map: rt.texture });
-const mirrorMesh = new THREE.Mesh(new THREE.PlaneGeometry(MW, MH), mirrorMat); mirrorMesh.position.set(0, MY, MZ); real.root.add(mirrorMesh);
-const halo = new THREE.Mesh(new THREE.PlaneGeometry(MW * 1.6, MH * 1.9), new THREE.MeshBasicMaterial({ map: radialTex([[0, 'rgba(120,230,255,.9)'], [.5, 'rgba(120,230,255,.25)'], [1, 'rgba(120,230,255,0)']]), transparent: true, opacity: .55, blending: THREE.AdditiveBlending, depthWrite: false }));
-halo.position.set(0, MY, MZ - .01); real.root.add(halo);
-const frameMat = new THREE.MeshBasicMaterial({ color: 0x5fd0ea });
-const ft = .13; const fr = new THREE.Group(); fr.position.set(0, MY, MZ + .02); real.root.add(fr);
-fr.add(box(MW + ft * 2, ft, .12, frameMat, 0, MH / 2 + ft / 2, 0), box(MW + ft * 2, ft, .12, frameMat, 0, -MH / 2 - ft / 2, 0), box(ft, MH, .12, frameMat, -MW / 2 - ft / 2, 0, 0), box(ft, MH, .12, frameMat, MW / 2 + ft / 2, 0, 0));
-const sheenCv = document.createElement('canvas'); sheenCv.width = 256; sheenCv.height = 8; { const x = sheenCv.getContext('2d'); const g = x.createLinearGradient(0, 0, 256, 0); g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(.5, 'rgba(255,255,255,.55)'); g.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = g; x.fillRect(0, 0, 256, 8); }
-const sheenTex = new THREE.CanvasTexture(sheenCv); sheenTex.wrapS = THREE.RepeatWrapping; sheenTex.repeat.set(.6, 1);
-const sheen = new THREE.Mesh(new THREE.PlaneGeometry(MW, MH), new THREE.MeshBasicMaterial({ map: sheenTex, transparent: true, opacity: .12, blending: THREE.AdditiveBlending, depthWrite: false })); sheen.position.set(0, MY, MZ + .004); real.root.add(sheen);
-const mirrorLight = new THREE.PointLight(0x7fe8ff, 1.2, 9, 1.5); mirrorLight.position.set(0, MY, -2.4); real.scene.add(mirrorLight);
+/* ---------- mirror assemblies (落地大镜 / 桌面梳妆镜 / 双面折角镜), glass shows a render target ---------- */
+const rt = new THREE.WebGLRenderTarget(800, 500, { samples: 4 });
+const mcam = new THREE.PerspectiveCamera(55, 1.6, .3, 60);
+const glassMat = new THREE.MeshBasicMaterial({ map: rt.texture });
+const rimMats = [];
+const walnutM = std(0xffffff, { map: TX.walnutFrame, roughness: .42 }), brassM = std(0xd2a85c, { metalness: 1, roughness: .25 }), whiteM = std(0xf1f1ef, { roughness: .3, metalness: .1 }), chromeM = std(0xdfe3e8, { metalness: 1, roughness: .15 });
+function rimFor(mesh) { const m = new THREE.LineBasicMaterial({ color: 0x7fe8ff, transparent: true, opacity: .55 }); rimMats.push(m); const l = new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry), m); l.position.z = .004; mesh.add(l); }
+function glassPlane(u0, u1) { const geo = new THREE.PlaneGeometry(1, 1); if (u0 !== 0 || u1 !== 1) { const uv = geo.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setX(i, u0 + uv.getX(i) * (u1 - u0)); } const m = new THREE.Mesh(geo, glassMat); rimFor(m); return m; }
+const MIRRORS = {};
+{ // 落地大镜
+  const A = new THREE.Group(); A.position.set(-3.15, 0, -2.6); A.rotation.y = .45; real.root.add(A);
+  const panel = new THREE.Group(); panel.rotation.x = -.05; A.add(panel); const W = 1.5, H = 2.9, CY = 1.9;
+  const glass = at(glassPlane(0, 1), 0, CY, .0); glass.scale.set(W, H, 1); panel.add(glass);
+  panel.add(at(new THREE.Mesh(frameGeo(W + .2, H + .2, W, H, .09, .015), walnutM), 0, CY, -.01), at(new THREE.Mesh(frameGeo(W + .03, H + .03, W, H, .03, .004), brassM), 0, CY, .03));
+  panel.add(at(new THREE.Mesh(new THREE.BoxGeometry(W + .1, H + .1, .02), std(0x2a2420)), 0, CY, -.05));
+  for (const s of [-1, 1]) { A.add(at(rbox(.12, .06, .5, .02, walnutM), s * .62, .03, .0)); }
+  const legP = new THREE.Group(); legP.position.set(0, 3.0, -.07); legP.rotation.x = .34; A.add(legP);
+  legP.add(at(rbox(.07, 3.2, .05, .015, walnutM), 0, -1.6, 0)); const hg = at(cyl(.025, .025, .12, brassM, 16), 0, 0, 0); hg.rotation.z = Math.PI / 2; legP.add(hg);
+  MIRRORS.floor = { name: '落地大镜', group: A, surfaces: [{ mesh: glass, u0: 0, u1: 1 }], aspect: W / H, w: W, h: H, mview: { w: 4.6, tgt: [0, 2.2, -1.9] } };
+}
+{ // 桌面梳妆镜 (on the desk, oval, LED ring, adjustable pedestal)
+  const A = new THREE.Group(); A.position.set(0, devY, DESK_Z - .5); real.root.add(A); const W = 1.5, H = 1.1, CY = 1.0;
+  A.add(lathe([[0, 0], [.15, 0], [.16, .015], [.14, .035], [.05, .045], [0, .045]], chromeM, 40));
+  A.add(at(cyl(.016, .016, .5, chromeM, 16), 0, .29, 0), at(cyl(.024, .024, .06, chromeM, 16), 0, .4, 0), at(cyl(.012, .012, .3, chromeM, 12), 0, .6, 0));
+  const knob = at(cyl(.03, .03, .03, brassM, 20), 0, .4, .03); knob.rotation.x = Math.PI / 2; A.add(knob);
+  const head = new THREE.Group(); head.position.set(0, CY, 0); head.rotation.x = -.07; A.add(head);
+  const glass = new THREE.Mesh(new THREE.CircleGeometry(.5, 64), glassMat); glass.scale.set(W, H, 1); rimFor(glass); head.add(glass);
+  const fr = new THREE.Mesh(new THREE.TorusGeometry(.5, .028, 14, 96), whiteM); fr.scale.set(W * 1.02, H * 1.03, 1); head.add(fr);
+  const ledM = std(0xffffff, { emissive: 0xfff1d6, emissiveIntensity: 1.4, roughness: .3 }); const led = new THREE.Mesh(new THREE.TorusGeometry(.5, .008, 8, 96), ledM); led.position.z = .022; led.scale.set(W * .985, H * .98, 1); head.add(led);
+  head.add(at(new THREE.Mesh(new THREE.CircleGeometry(.5, 64), whiteM), 0, 0, -.03)); head.children[head.children.length - 1].scale.set(W * 1.02, H * 1.03, 1); head.children[head.children.length - 1].rotation.y = Math.PI;
+  const yoke = at(new THREE.Mesh(new THREE.TorusGeometry(.13, .012, 8, 24, Math.PI), chromeM), 0, CY - H / 2 - .08, -.02); yoke.rotation.z = Math.PI; A.add(yoke);
+  const ringLight = new THREE.PointLight(0xfff1d6, .6, 3, 2); ringLight.position.set(0, CY, .35); A.add(ringLight);
+  MIRRORS.vanity = { name: '桌面梳妆镜', group: A, surfaces: [{ mesh: glass, u0: 0, u1: 1 }], aspect: W / H, w: W, h: H, led: ledM, mview: { w: 4.6, tgt: [0, 1.4, -1.9] } };
+}
+{ // 双面折角镜 (bi-fold, brass hinges, symmetric angled panels)
+  const A = new THREE.Group(); A.position.set(0, 2.15, -3.32); real.root.add(A); const PW = 2.0, H = 1.9, TH = .3; const surfaces = [];
+  for (const s of [-1, 1]) { const piv = new THREE.Group(); piv.rotation.y = -s * TH; A.add(piv);
+    const glass = at(glassPlane(s < 0 ? 0 : .5, s < 0 ? .5 : 1), s * (PW / 2 + .03), 0, 0); glass.scale.set(PW, H, 1); piv.add(glass);
+    piv.add(at(new THREE.Mesh(frameGeo(PW + .14, H + .14, PW, H, .07, .012), walnutM), s * (PW / 2 + .03), 0, -.01), at(new THREE.Mesh(new THREE.BoxGeometry(PW + .08, H + .08, .02), std(0x2a2420)), s * (PW / 2 + .03), 0, -.045));
+    surfaces.push({ mesh: glass, u0: s < 0 ? 0 : .5, u1: s < 0 ? .5 : 1 }); }
+  for (const y of [-.7, 0, .7]) { A.add(at(cyl(.028, .028, .22, brassM, 20), 0, y, .0)); A.add(at(new THREE.Mesh(new THREE.SphereGeometry(.03, 12, 8), brassM), 0, y + .12, 0)); }
+  MIRRORS.bifold = { name: '双面折角镜', group: A, surfaces, aspect: (PW * 2) / H, w: PW * 2 + .2, h: H, mview: { w: 6.8, tgt: [0, 2.15, -2.2] } };
+}
+const assemblyMeshes = [];
+for (const k in MIRRORS) { MIRRORS[k].group.traverse((o) => { if (o.isMesh && o.material !== glassMat && !o.material.isMeshBasicMaterial) { o.castShadow = true; o.receiveShadow = true; o.userData.pbr = o.material; assemblyMeshes.push(o); } }); MIRRORS[k].group.visible = false; }
+let mtype = 'bifold', active = MIRRORS[mtype];
+const mirrorLight = new THREE.PointLight(0x7fe8ff, .8, 6, 2); real.scene.add(mirrorLight);
+function applyMirrorType(k) {
+  active = MIRRORS[k]; mtype = k; for (const x in MIRRORS) MIRRORS[x].group.visible = x === k;
+  const a = active.aspect, long = isTouch ? 720 : 900; rt.setSize(a >= 1 ? long : Math.round(long * a), a >= 1 ? Math.round(long / a) : long);
+  mcam.aspect = a; const vw = active.mview.w, vh = vw / a; const d = (vh / 2) / Math.tan(THREE.MathUtils.degToRad(mcam.fov / 2));
+  const t = new THREE.Vector3().fromArray(active.mview.tgt); mcam.position.set(t.x, t.y + .15, t.z + d); mcam.lookAt(t); mcam.updateProjectionMatrix(); mcam.updateMatrixWorld();
+  real.root.updateMatrixWorld(true); const c = glassCenter(); mirrorLight.position.copy(c).add(glassNormal().multiplyScalar(.8)); shadowDirty = 4;
+}
+function glassCenter() { const s = active.surfaces; const v = new THREE.Vector3(); for (const x of s) v.add(x.mesh.getWorldPosition(new THREE.Vector3())); return v.divideScalar(s.length); }
+function glassNormal() { const q = active.group.getWorldQuaternion(new THREE.Quaternion()); return new THREE.Vector3(0, 0, 1).applyQuaternion(q); }
+// where a mirror-world point appears on the glass (real-room coordinates)
+function glassPoint(p) {
+  const n = p.clone().project(mcam); const u = clamp((n.x + 1) / 2, .02, .98), v = clamp((n.y + 1) / 2, .03, .97);
+  const s = active.surfaces.find((x) => u >= x.u0 && u <= x.u1) || active.surfaces[0];
+  return s.mesh.localToWorld(new THREE.Vector3((u - s.u0) / (s.u1 - s.u0) - .5, v - .5, .02));
+}
+function mirrorPointWorld(thing) { return glassPoint(thing.pos()); }
+applyMirrorType(mtype);
 real.root.updateMatrixWorld(true); mirror.root.updateMatrixWorld(true);
 
+/* ---------- material modes: PBR / 白模 / 线框 ---------- */
+const CLAY = new THREE.MeshStandardMaterial({ color: 0xe6e2dc, roughness: .88, metalness: 0 });
+const WIRE = new THREE.MeshStandardMaterial({ color: 0x2a8fb0, emissive: 0x0b3946, roughness: .6, wireframe: true });
+let matMode = 'pbr';
+const allModelMeshes = () => real.meshes.concat(mirror.meshes, assemblyMeshes);
+function applyMat(mode) { matMode = mode; const m = mode === 'clay' ? CLAY : mode === 'wire' ? WIRE : null; for (const o of allModelMeshes()) o.material = m || o.userData.pbr; }
+
 /* ---------- main camera & controls ---------- */
-const camera = new THREE.PerspectiveCamera(45, 1, .1, 60);
+const camera = new THREE.PerspectiveCamera(45, 1, .1, 80);
 const controls = new OrbitControls(camera, canvas);
 controls.enableDamping = !reduced; controls.dampingFactor = .08; controls.enablePan = false;
-controls.minPolarAngle = 1.05; controls.maxPolarAngle = 1.62; controls.minAzimuthAngle = -.75; controls.maxAzimuthAngle = .75;
+controls.minPolarAngle = .5; controls.maxPolarAngle = 1.62; controls.minAzimuthAngle = -1.05; controls.maxAzimuthAngle = 1.05;
 controls.rotateSpeed = .6; controls.zoomSpeed = .7;
+const camL = new THREE.PerspectiveCamera(42, 1, .1, 60), camR = new THREE.PerspectiveCamera(42, 1, .1, 60);
 let home = { pos: new THREE.Vector3(), tgt: new THREE.Vector3(0, 1.9, -2.2), fov: 45 };
 function layout() {
   const w = innerWidth, h = innerHeight, a = w / h; renderer.setSize(w, h, false);
   camera.aspect = a;
   const portrait = a < .9;
-  // fit ~7.6 world units across, keep scene above the bottom panel on phones
-  const need = portrait ? 7.4 : 10.4;
+  const need = portrait ? 8.2 : 10.4;
   camera.fov = portrait ? 58 : 45;
   const halfV = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
   let d = need / (2 * halfV * Math.min(a, 1.9));
   d = clamp(d, 6, 16);
   home.tgt.set(0, portrait ? 0.9 : 1.55, -2.2);
   home.pos.set(0, portrait ? 2.9 : 3.0, -2.2 + d);
-  controls.minDistance = Math.min(d * .55, 4.5); controls.maxDistance = d * 1.12;
+  controls.minDistance = 1.2; controls.maxDistance = Math.max(d * 1.12, 16);
   camera.updateProjectionMatrix();
 }
 layout(); addEventListener('resize', layout);
 camera.position.set(-6.5, 6.2, home.pos.z + 5); controls.target.copy(home.tgt); controls.enabled = false;
 let intro = { t: 0, dur: reduced ? .01 : 3.4, active: true, from: camera.position.clone() };
-function endIntro() { intro.active = false; camera.position.copy(home.pos); controls.target.copy(home.tgt); controls.enabled = true; controls.update(); }
+function endIntro() { intro.active = false; camera.position.copy(home.pos); controls.target.copy(home.tgt); controls.enabled = !split; controls.update(); }
 let flyTo = null;
 function fly(pos, tgt, dur = .9) { flyTo = { t: 0, dur: reduced ? .01 : dur, p0: camera.position.clone(), t0: controls.target.clone(), p1: pos.clone(), t1: tgt.clone() }; }
-
 /* ---------- state, caption, pulses ---------- */
 const recv = { phone: true, laptop: true, tablet: true };
 const NAMES = { lamp: '台灯', curtain: '窗帘', ac: '空调', phone: '手机', laptop: '电脑', tablet: '平板', speaker: '音箱' };
@@ -319,9 +527,6 @@ function updatePulses(dt) {
     if (p.t >= 1) { p.sprites.forEach((s) => { s.visible = false; s.userData.used = false; s.material.opacity = 0; }); if (p.beam) { p.beam.used = false; p.beam.m.visible = false; } pulses.splice(i, 1); p.done && p.done(); }
   }
 }
-function mirrorPointWorld(thing) { // where the mirror-world object appears on the mirror plane (in real-room coordinates)
-  const wp = thing.pos().project(mcam); return new THREE.Vector3(wp.x * MW / 2, MY + wp.y * MH / 2, MZ + .1);
-}
 let busy = {};
 const dimEl = $('#dim'), dimV = $('#dimv');
 function syncDim() { const v = Math.round(mirror.things.lamp.level * 100); dimEl.value = v; dimV.textContent = v + '%'; }
@@ -329,7 +534,7 @@ function syncDim() { const v = Math.round(mirror.things.lamp.level * 100); dimEl
 const SZ = { lamp: 1.5, curtain: 2.4, ac: 1.8, phone: .9, laptop: 1.3, tablet: 1.1, speaker: 1.1 };
 const devSt = { phone: 'idle', laptop: 'idle', tablet: 'idle' };
 const ST_TXT = { syncing: '同步中', done: '已同步', skip: '已跳过' };
-const stats = { ringMirror: 0, ringReal: 0, beams: 0 };
+const stats = { ringMirror: 0, ringReal: 0, beams: 0, drags: 0, twists: 0, snaps: 0, mirrorSwitches: 0, matSwitches: 0, splitFrames: 0 };
 const mflash = {};
 function restart(el, cls) { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
 function paintSt(k) { const p = document.querySelector('.pill[data-pill=' + k + ']'); const st = devSt[k]; p.dataset.st = (st === 'idle' && !recv[k]) ? 'off' : st; p.querySelector('b').textContent = st === 'idle' ? (recv[k] ? '待命' : '未勾选') : ST_TXT[st]; return p; }
@@ -380,30 +585,149 @@ function trigger(key, uv, opts = {}) {
   return true;
 }
 
-/* ---------- picking ---------- */
+
+/* ---------- picking (works through the glass, and directly in split-screen) ---------- */
+let split = false;
 const ray = new THREE.Raycaster(); const ndc = new THREE.Vector2();
+function splitRects() { // CSS px rects {x,y,w,h} (y from top) for mirror (a) and real (b)
+  const W = innerWidth, H = innerHeight;
+  if (W / H >= .9) return { a: { x: 0, y: 0, w: Math.floor(W / 2), h: H }, b: { x: Math.floor(W / 2), y: 0, w: W - Math.floor(W / 2), h: H }, portrait: false };
+  const pt = Math.max(220, document.querySelector('.panel').getBoundingClientRect().top); const mid = Math.round(pt / 2);
+  return { a: { x: 0, y: 0, w: W, h: mid }, b: { x: 0, y: mid, w: W, h: pt - mid }, portrait: true };
+}
+function viewAt(cx, cy) {
+  const r = canvas.getBoundingClientRect(); const x = cx - r.left, y = cy - r.top;
+  if (!split) return { kind: 'main', cam: camera, ndc: new THREE.Vector2(x / r.width * 2 - 1, -(y / r.height) * 2 + 1) };
+  const S = splitRects(); for (const [kind, R, cam] of [['L', S.a, camL], ['R', S.b, camR]]) if (x >= R.x && x < R.x + R.w && y >= R.y && y < R.y + R.h) return { kind, cam, ndc: new THREE.Vector2((x - R.x) / R.w * 2 - 1, -((y - R.y) / R.h) * 2 + 1) };
+  return null;
+}
+function mirrorRayAt(cx, cy) { // returns raycaster set up inside the mirror world
+  const v = viewAt(cx, cy); if (!v) return null;
+  ray.setFromCamera(v.ndc, v.cam); if (v.kind === 'L') return { pt: null };
+  const hit = ray.intersectObjects(active.surfaces.map((s) => s.mesh), false)[0]; if (!hit || !hit.uv) return null;
+  ray.setFromCamera(new THREE.Vector2(hit.uv.x * 2 - 1, hit.uv.y * 2 - 1), mcam); return { pt: hit.point.clone() };
+}
 function pickMirror(clientX, clientY) {
-  const r = canvas.getBoundingClientRect(); ndc.set(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
-  ray.setFromCamera(ndc, camera); const hit = ray.intersectObject(mirrorMesh, false)[0]; if (!hit || !hit.uv) return null;
-  const n = new THREE.Vector2(hit.uv.x * 2 - 1, hit.uv.y * 2 - 1); ray.setFromCamera(n, mcam);
+  const r0 = mirrorRayAt(clientX, clientY); if (!r0) return null;
   const h = ray.intersectObjects(mirror.proxies, false)[0]; if (!h) return null;
   const key = h.object.userData.key; let uv = new THREE.Vector2(.5, .5);
-  if (mirror.things[key].screen) { // map hit to the device screen's own uv for the "same tap" ripple
-    const sm = mirror.things[key].screen.mesh; const hs = ray.intersectObject(sm, false)[0]; if (hs && hs.uv) uv = hs.uv.clone(); else uv = new THREE.Vector2(.5 + (Math.random() - .5) * .3, .5 + (Math.random() - .5) * .3);
-  }
-  return { key, uv, pt: hit.point.clone() };
+  if (mirror.things[key] && mirror.things[key].screen) { const sm = mirror.things[key].screen.mesh; const hs = ray.intersectObject(sm, false)[0]; if (hs && hs.uv) uv = hs.uv.clone(); else uv = new THREE.Vector2(.5 + (Math.random() - .5) * .3, .5 + (Math.random() - .5) * .3); }
+  return { key, uv, pt: r0.pt || mirrorPointWorld(mirror.things[key] || { pos: () => mirror.props[key].group.getWorldPosition(new THREE.Vector3()) }) };
 }
+
+/* ---------- movable props: drag / rotate, dashed trajectory, spring snap ---------- */
+const PS = {}; for (const k in PROPS) { const [x, z] = PROPS[k].home; PS[k] = { mx: x, mz: z, tx: x, tz: z, lx: x, lz: z, rx: x, rz: z, vx: 0, vz: 0, mAng: 0, tAng: 0, rAng: 0, vAng: 0, lift: 0, dragging: false, releasing: false, rel: null, overshoot: 0, moves: 0, twists: 0, trail: [] }; }
+const GRID = .15;
+function freeCell(k, x, z, avoidCurrent) {
+  const r = PROPS[k].r; let best = null, bd = 1e9;
+  for (let i = -13; i <= 13; i++) for (let j = -3; j <= 3; j++) { const cx = i * GRID, cz = j * GRID;
+    if (Math.abs(cx) > 2.0 || Math.abs(cz) > .47) continue;
+    if (FOOT.some(([fx, fz, fw, fd]) => Math.abs(cx - fx) < fw + r && Math.abs(cz - fz) < fd + r)) continue;
+    if (Object.keys(PS).some((o) => o !== k && Math.abs(cx - PS[o].tx) < r + PROPS[o].r && Math.abs(cz - PS[o].tz) < r + PROPS[o].r)) continue;
+    if (avoidCurrent && Math.hypot(cx - PS[k].tx, cz - PS[k].tz) < .05) continue;
+    const d = Math.hypot(cx - x, cz - z); if (d < bd) { bd = d; best = [cx, cz]; } }
+  return best || [PS[k].tx, PS[k].tz];
+}
+const propBusy = (k) => PS[k].dragging || PS[k].releasing || !!demo && demo.k === k;
+const anyPropBusy = () => Object.keys(PS).some(propBusy);
+// dashed link (real room): glass point -> real prop; snap marker on the real desk
+const LINK_N = 32;
+const linkGeo = new THREE.BufferGeometry(); linkGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(LINK_N * 3), 3));
+const linkMat = new THREE.LineDashedMaterial({ color: 0x7fe8ff, dashSize: .09, gapSize: .06, transparent: true, opacity: 0, depthTest: false });
+const link = new THREE.Line(linkGeo, linkMat); link.renderOrder = 11; link.frustumCulled = false; link.visible = false; real.scene.add(link);
+const trailGeo = new THREE.BufferGeometry(); trailGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(96 * 3), 3)); trailGeo.setDrawRange(0, 0);
+const trailMat = new THREE.LineDashedMaterial({ color: 0xffb454, dashSize: .05, gapSize: .035, transparent: true, opacity: 0, depthTest: false });
+const trail = new THREE.Line(trailGeo, trailMat); trail.renderOrder = 11; trail.frustumCulled = false; mirror.desk.add(trail);
+const mkMarker = (color) => { const g = new THREE.Group(); const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
+  const ring = new THREE.Mesh(new THREE.RingGeometry(.15, .18, 48), mat); ring.rotation.x = -Math.PI / 2; g.add(ring);
+  for (const r of [0, Math.PI / 2]) { const bar = new THREE.Mesh(new THREE.PlaneGeometry(.26, .012), mat); bar.rotation.set(-Math.PI / 2, 0, r); g.add(bar); }
+  g.userData.mat = mat; g.renderOrder = 10; g.position.y = devY + .004; return g; };
+const marker = mkMarker(0x7fe8ff); real.desk.add(marker); const mMarker = mkMarker(0xffb454); mirror.desk.add(mMarker);
+let fx = { link: 0, linkKey: null }; let demo = null; let drag = null;
+const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _m = new THREE.Vector3(), _q = new THREE.Vector3();
+function propWorld(w, k) { return w.props[k].group.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(0, .12, 0)); }
+function startMove(k, how) { const s = PS[k]; s.dragging = true; s.releasing = false; s.trail = [[s.mx, s.mz]]; fx.linkKey = k; fx.link = 1; s.moves++; stats.drags++;
+  for (const d of DEVS) setSt(d, recv[d] ? 'syncing' : 'skip');
+  caption('① 镜子里的' + PROPS[k].name + '正在被' + how + '<small>虚线把镜中位置连到现实；圆环是现实桌面上将要吸附的格位</small>', 1); shadowDirty = 2; }
+function moveTo(k, x, z) { const s = PS[k]; s.mx = clamp(x, -2.0, 2.0); s.mz = clamp(z, -.5, .5); const last = s.trail[s.trail.length - 1]; if (!last || Math.hypot(last[0] - s.mx, last[1] - s.mz) > .02) { s.trail.push([s.mx, s.mz]); if (s.trail.length > 96) s.trail.shift(); }
+  const c = freeCell(k, s.mx, s.mz); s.px = c[0]; s.pz = c[1]; }
+function release(k) { const s = PS[k]; const c = freeCell(k, s.mx, s.mz); s.tx = c[0]; s.tz = c[1]; s.dragging = false; s.releasing = true; s.overshoot = 0; s.rel = { x: s.rx - s.tx, z: s.rz - s.tz, a: s.rAng - s.tAng };
+  caption('② 松手：现实里的' + PROPS[k].name + '弹性吸附到最近的空格位<small>' + (reduced ? '已开启「减少动态效果」：直接平稳落位，不回弹' : '弹簧回弹后落稳') + ' · 概念示意</small>', 2); }
+function twist(k) { const s = PS[k]; if (propBusy(k)) return false; s.twists++; stats.twists++; s.tAng += Math.PI / 2; s.releasing = true; s.overshoot = 0; s.rel = { x: 0, z: 0, a: s.rAng - s.tAng }; s.twistDelay = reduced ? .05 : .45; fx.linkKey = k; fx.link = 1; s.trail = [];
+  for (const d of DEVS) setSt(d, recv[d] ? 'syncing' : 'skip'); caption('① 镜子里的魔方顶层转了 90°<small>现实里的魔方随后同步转动并弹性对齐</small>', 1); shadowDirty = 2; return true; }
+function onSettled(k) { const s = PS[k]; const sel = DEVS.filter((d) => recv[d]); for (const d of DEVS) setSt(d, recv[d] ? 'done' : 'skip');
+  for (const d of sel) { real.things[d].tap(new THREE.Vector2(.5, .5)); }
+  const p = propWorld(real, k); spawnRing(p, 0x9ff3ff, .7, .8); stats.ringReal++; stats.snaps++;
+  const col = Math.round(s.tx / GRID), row = Math.round(s.tz / GRID); const what = s.lastAction === 'twist' ? '顶层转动已同步' : '已弹性吸附到桌面格位（' + col + ', ' + row + '）';
+  toast('镜中' + PROPS[k].name + ' → 现实' + PROPS[k].name + what + ' · 已同步：' + (sel.length ? sel.map((d) => NAMES[d]).join('、') : '无'));
+  caption('③ 现实里的' + PROPS[k].name + what + '<small>设备同步：' + (sel.length ? sel.map((d) => NAMES[d]).join('、') : '没有选中设备') + ' · 概念示意</small>', 3); }
+function runDemo(act) {
+  const k = act === 'moveCup' ? 'cup' : act === 'moveFrame' ? 'frame' : 'cube';
+  if (propBusy(k)) { toast('上一次同步还没完成，稍等一下', 1800); return false; }
+  if (intro.active) endIntro();
+  if (act === 'rotateCube') { PS.cube.lastAction = 'twist'; return twist('cube'); }
+  const s = PS[k]; const want = k === 'cube' ? (s.tx < 0 ? [-.15, .3] : [-1.65, .3]) : k === 'cup' ? (s.tx > -.3 ? [-1.2, .3] : [.15, .3]) : (s.tz < 0 ? [1.05, .3] : [1.35, -.45]);
+  const to = freeCell(k, want[0], want[1], true); s.lastAction = 'move';
+  demo = { k, t: 0, dur: reduced ? .6 : 1.5, from: [s.mx, s.mz], to }; startMove(k, '拖动'); return true;
+}
+function resetProps() { demo = null; drag = null; for (const k in PS) { const [x, z] = PROPS[k].home; Object.assign(PS[k], { mx: x, mz: z, tx: x, tz: z, rx: x, rz: z, vx: 0, vz: 0, mAng: 0, tAng: 0, rAng: 0, vAng: 0, lift: 0, dragging: false, releasing: false, trail: [] }); } fx.link = 0; shadowDirty = 3; }
+const SPK = 110, SPC = 8.5;
+function updateProps(dt) {
+  if (demo) { demo.t += dt / demo.dur; const T = ease(clamp(demo.t)); const x = lerp(demo.from[0], demo.to[0], T), z = lerp(demo.from[1], demo.to[1], T) + Math.sin(T * Math.PI) * -.12; moveTo(demo.k, x, z); if (demo.t >= 1) { moveTo(demo.k, demo.to[0], demo.to[1]); const k = demo.k; demo = null; release(k); } }
+  let moving = false;
+  for (const k in PS) { const s = PS[k];
+    if (!s.dragging) { s.mx = damp(s.mx, s.tx, 14, dt); s.mz = damp(s.mz, s.tz, 14, dt); }
+    s.mAng = damp(s.mAng, s.tAng, reduced ? 20 : 9, dt);
+    const gx = s.dragging ? s.mx : s.tx, gz = s.dragging ? s.mz : s.tz; let ga = s.tAng;
+    if (s.twistDelay > 0) { s.twistDelay -= dt; ga = s.rAng; }
+    s.lift = damp(s.lift, s.dragging ? .06 : 0, 10, dt);
+    if (reduced) { s.rx = damp(s.rx, gx, 12, dt); s.rz = damp(s.rz, gz, 12, dt); s.rAng = damp(s.rAng, ga, 12, dt); s.vx = s.vz = s.vAng = 0; }
+    else { const n = 4, h = dt / n; for (let i = 0; i < n; i++) { s.vx += (SPK * (gx - s.rx) - SPC * s.vx) * h; s.vz += (SPK * (gz - s.rz) - SPC * s.vz) * h; s.vAng += (SPK * (ga - s.rAng) - SPC * s.vAng) * h; s.rx += s.vx * h; s.rz += s.vz * h; s.rAng += s.vAng * h; } }
+    if (s.releasing && s.rel) { const ox = s.rx - s.tx, oz = s.rz - s.tz, oa = s.rAng - s.tAng; const L = Math.hypot(s.rel.x, s.rel.z); if (L > 1e-4) { const d = (ox * s.rel.x + oz * s.rel.z) / L; if (d < 0) s.overshoot = Math.max(s.overshoot, -d); } if (Math.abs(s.rel.a) > 1e-4 && s.twistDelay <= 0) { const d = oa * Math.sign(s.rel.a); if (d < 0) s.overshoot = Math.max(s.overshoot, -d * .1); }
+      if (Math.abs(ox) < .0015 && Math.abs(oz) < .0015 && Math.abs(oa) < .003 && Math.abs(s.vx) + Math.abs(s.vz) + Math.abs(s.vAng) < .03 && !(s.twistDelay > 0) && Math.abs(s.mx - s.tx) < .003) { s.rx = s.tx; s.rz = s.tz; s.rAng = s.tAng; s.vx = s.vz = s.vAng = 0; s.releasing = false; onSettled(k); } }
+    if (s.dragging || s.releasing || Math.abs(s.lift) > .001) moving = true;
+    const mp = mirror.props[k], rp = real.props[k];
+    mp.group.position.set(s.mx, devY + s.lift, s.mz); rp.group.position.set(s.rx, devY + s.lift * .6, s.rz);
+    if (mp.layer) { mp.layer.rotation.y = s.mAng; rp.layer.rotation.y = s.rAng; }
+    for (const w of [mirror, real]) if (w.props[k].steam) w.props[k].steam.forEach((sp, i) => { const ph = reduced ? .35 + i * .2 : (time * .35 + i / 3) % 1; sp.position.y = .2 + ph * .22; sp.position.x = (i - 1) * .022 + (reduced ? 0 : Math.sin(time * 1.3 + i * 2) * .012); sp.material.opacity = (reduced ? .22 : Math.sin(ph * Math.PI) * .38) * (night ? .7 : 1); });
+  }
+  if (moving) shadowDirty = 2;
+  // dashed link + trail + markers
+  const k = fx.linkKey; const s = k ? PS[k] : null;
+  if (s && (s.dragging || s.releasing)) fx.link = 1; else fx.link = Math.max(0, fx.link - dt / .7);
+  if (k && fx.link > 0) {
+    _a.copy(glassPoint(propWorld(mirror, k))); _b.copy(propWorld(real, k)); _m.addVectors(_a, _b).multiplyScalar(.5).add(new THREE.Vector3(0, .45, .5));
+    const arr = linkGeo.attributes.position.array; for (let i = 0; i < LINK_N; i++) { bez(_a, _m, _b, i / (LINK_N - 1), _q); arr[i * 3] = _q.x; arr[i * 3 + 1] = _q.y; arr[i * 3 + 2] = _q.z; }
+    linkGeo.attributes.position.needsUpdate = true; link.computeLineDistances(); link.visible = true; linkMat.opacity = .95 * fx.link; if (!reduced) linkMat.dashOffset -= dt * .35;
+    const ta = trailGeo.attributes.position.array; const tr = s.trail; tr.forEach((p, i) => { ta[i * 3] = p[0]; ta[i * 3 + 1] = devY + .012; ta[i * 3 + 2] = p[1]; }); trailGeo.setDrawRange(0, tr.length); trailGeo.attributes.position.needsUpdate = true; trail.computeLineDistances(); trailMat.opacity = tr.length > 1 ? .95 * fx.link : 0;
+    const mx = s.dragging ? (s.px != null ? s.px : s.tx) : s.tx, mz = s.dragging ? (s.pz != null ? s.pz : s.tz) : s.tz; marker.position.x = mx; marker.position.z = mz; mMarker.position.x = mx; mMarker.position.z = mz;
+    const pul = reduced ? 1 : 1 + Math.sin(time * 6) * .06; marker.scale.setScalar(pul); marker.userData.mat.opacity = .9 * fx.link; mMarker.userData.mat.opacity = s.dragging ? .7 * fx.link : 0;
+  } else { link.visible = false; linkMat.opacity = 0; trailMat.opacity = 0; marker.userData.mat.opacity = 0; mMarker.userData.mat.opacity = 0; }
+}
+
 let hoverKey = null, hintOn = false;
 const tipEl = $('#tip');
-function setHover(k, e) { hoverKey = k; canvas.style.cursor = k ? 'pointer' : (isDragging ? 'grabbing' : 'grab');
-  if (k && e) { tipEl.textContent = '点一下：' + NAMES[k]; const w = tipEl.offsetWidth || 90; tipEl.style.left = Math.min(e.clientX + 14, innerWidth - w - 8) + 'px'; tipEl.style.top = Math.max(8, e.clientY - 34) + 'px'; tipEl.classList.add('show'); } else tipEl.classList.remove('show'); }
+function setHover(k, e) { hoverKey = k; canvas.style.cursor = k ? (PROPS[k] ? 'grab' : 'pointer') : (isDragging ? 'grabbing' : 'grab');
+  if (k && e) { tipEl.textContent = PROPS[k] ? '按住拖动：' + PROPS[k].name : '点一下：' + NAMES[k]; const w = tipEl.offsetWidth || 90; tipEl.style.left = Math.min(e.clientX + 14, innerWidth - w - 8) + 'px'; tipEl.style.top = Math.max(8, e.clientY - 34) + 'px'; tipEl.classList.add('show'); } else tipEl.classList.remove('show'); }
 let isDragging = false, down = null;
-canvas.addEventListener('pointerdown', (e) => { tipEl.classList.remove('show'); if (intro.active) { endIntro(); } down = { x: e.clientX, y: e.clientY, t: performance.now() }; isDragging = true; });
-addEventListener('pointerup', (e) => { isDragging = false; if (!down) return; const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y), dtm = performance.now() - down.t; const d0 = down; down = null; if (e.target !== canvas) return;
-  if (moved < 8 && dtm < 600) { const p = pickMirror(e.clientX, e.clientY); if (p) trigger(p.key, p.uv, { pt: p.pt }); } });
-canvas.addEventListener('pointermove', (e) => { if (isDragging || e.pointerType === 'touch') return; const p = pickMirror(e.clientX, e.clientY); setHover(p ? p.key : null, e); });
+const _plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -devY), _hit = new THREE.Vector3();
+function deskPointAt(cx, cy) { const r0 = mirrorRayAt(cx, cy); if (!r0) return null; if (!ray.ray.intersectPlane(_plane, _hit)) return null; return mirror.desk.worldToLocal(_hit.clone()); }
+canvas.addEventListener('pointerdown', (e) => { // capture: runs before OrbitControls
+  if (intro.active) endIntro();
+  const p = pickMirror(e.clientX, e.clientY); if (!p || !PROPS[p.key] || propBusy(p.key)) return;
+  e.stopImmediatePropagation(); tipEl.classList.remove('show'); controls.enabled = false;
+  drag = { k: p.key, id: e.pointerId, x0: e.clientX, y0: e.clientY, moved: false }; try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+}, { capture: true });
+canvas.addEventListener('pointermove', (e) => { if (!drag || e.pointerId !== drag.id) return; e.stopImmediatePropagation();
+  if (!drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) > 6) { drag.moved = true; PS[drag.k].lastAction = 'move'; startMove(drag.k, '拖动'); canvas.style.cursor = 'grabbing'; }
+  if (drag.moved) { const lp = deskPointAt(e.clientX, e.clientY); if (lp) moveTo(drag.k, lp.x, lp.z); } }, { capture: true });
+addEventListener('pointerup', (e) => { if (!drag || e.pointerId !== drag.id) return; e.stopImmediatePropagation(); const d = drag; drag = null; controls.enabled = !split; canvas.style.cursor = 'grab';
+  if (d.moved) release(d.k); else if (d.k === 'cube') { PS.cube.lastAction = 'twist'; twist('cube'); } else toast('按住拖动镜中' + PROPS[d.k].name + '，松手后现实里的同一件道具会弹性吸附', 2600); }, { capture: true });
+canvas.addEventListener('pointerdown', (e) => { tipEl.classList.remove('show'); down = { x: e.clientX, y: e.clientY, t: performance.now() }; isDragging = true; });
+addEventListener('pointerup', (e) => { isDragging = false; if (!down) return; const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y), dtm = performance.now() - down.t; down = null; if (e.target !== canvas) return;
+  if (moved < 8 && dtm < 600) { const p = pickMirror(e.clientX, e.clientY); if (p && mirror.things[p.key]) trigger(p.key, p.uv, { pt: p.pt }); } });
+canvas.addEventListener('pointermove', (e) => { if (isDragging || drag || e.pointerType === 'touch') return; const p = pickMirror(e.clientX, e.clientY); setHover(p ? p.key : null, e); });
 canvas.addEventListener('pointerleave', () => setHover(null));
-
 /* ---------- UI wiring ---------- */
 function chipSync() { document.querySelectorAll('.chip').forEach((b) => b.setAttribute('aria-pressed', recv[b.dataset.dev])); refreshIdle(); }
 document.querySelectorAll('.chip').forEach((b) => b.addEventListener('click', () => { const k = b.dataset.dev; recv[k] = !recv[k]; setSt(k, 'idle'); chipSync(); const sel = Object.keys(recv).filter((x) => recv[x]).map((x) => NAMES[x]); caption(`现在接收镜中操作的设备：${sel.length ? sel.join('、') : '无'}<small>没选中的设备，不会收到同步</small>`, 0); }));
@@ -412,26 +736,54 @@ document.querySelectorAll('.q[data-q]').forEach((b) => b.addEventListener('click
 dimEl.addEventListener('input', () => { dimV.textContent = dimEl.value + '%'; });
 dimEl.addEventListener('change', () => { if (!trigger('lamp', null, { level: +dimEl.value / 100 })) { syncDim(); caption('台灯上一次同步还没完成，稍等一下再调<small>概念示意</small>', 0); } });
 const dn = $('#dn');
-function setNight(n) { night = n; dn.checked = !n; document.body.classList.toggle('night', n); real.theme(); mirror.theme(); halo.material.opacity = n ? .75 : .5; frameMat.color.setHex(n ? 0x7fe3ff : 0x5fd0ea); mirrorLight.intensity = n ? 1.6 : 1.2; }
+function setNight(n) { night = n; dn.checked = !n; document.body.classList.toggle('night', n); real.theme(); mirror.theme(); mirrorLight.intensity = n ? 1.4 : .8; renderer.toneMappingExposure = PALETTE[n ? 'night' : 'day'].exp; WIRE.color.setHex(n ? 0x66e0ff : 0x2a8fb0); WIRE.emissive.setHex(n ? 0x14526a : 0x0b3946); shadowDirty = 2; }
 dn.addEventListener('change', () => { setNight(!dn.checked); toast(night ? '已切至夜间模式' : '已切至日间模式', 2200); });
 
-/* camera presets */
+
+/* camera presets: 全景 / 正对镜面 / 侧角俯瞰 / 双视角分屏 */
 let view = 'home';
+const splitEl = $('#split');
+function frontPose() { const c = glassCenter(), n = glassNormal(); const a = innerWidth / innerHeight, portrait = a < .9; const tf = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  const w = active.w, h = active.h; let d = Math.max((portrait ? h * 1.9 : h * 1.15) / 2 / tf, w / 2 / (tf * a) * 1.15); d = Math.max(d, 1.8);
+  const pos = c.clone().add(n.clone().multiplyScalar(d)); const tgt = c.clone(); if (portrait) { tgt.y -= tf * d * .42; pos.y -= tf * d * .2; } return { pos, tgt }; }
 function setView(name) {
-  if (intro.active) endIntro(); view = name;
+  if (intro.active) endIntro(); view = name; split = name === 'split';
   document.querySelectorAll('[data-view]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.view === name));
-  if (name === 'mirror') { const a = innerWidth / innerHeight; fly(new THREE.Vector3(0, a < .9 ? 2.2 : 2.6, MZ + (a < .9 ? 10.2 : 5.2)), new THREE.Vector3(0, a < .9 ? 1.6 : 2.3, -3)); }
-  else if (name === 'real') { const off = home.pos.clone().sub(home.tgt).multiplyScalar(.85).applyAxisAngle(new THREE.Vector3(0, 1, 0), .62); const t = new THREE.Vector3(.4, innerWidth / innerHeight < .9 ? .9 : 1.3, -2.6); fly(t.clone().add(off), t); }
+  splitEl.hidden = !split; controls.enabled = !split; shadowDirty = 2;
+  if (split) { layoutSplit(); flyTo = null; return; }
+  const portrait = innerWidth / innerHeight < .9;
+  if (name === 'front') { const f = frontPose(); fly(f.pos, f.tgt); }
+  else if (name === 'iso') { const t = new THREE.Vector3(0, portrait ? .3 : 1.0, -1.9); fly(t.clone().add(new THREE.Vector3().setFromSphericalCoords(portrait ? 15.5 : 11.5, .85, -.6)), t); }
   else fly(home.pos, home.tgt);
 }
-document.querySelectorAll('[data-view]').forEach((b) => b.addEventListener('click', () => setView(b.dataset.view)));
+function layoutSplit() { const S = splitRects(); const divEl = splitEl.querySelector('.div'); const la = splitEl.querySelector('.sl.l'), lb = splitEl.querySelector('.sl.r');
+  const brandB = document.querySelector('.brand').getBoundingClientRect().bottom;
+  if (!S.portrait) { divEl.style.cssText = 'left:' + S.b.x + 'px;top:0;width:2px;height:100%'; const y = brandB + 10; la.style.cssText = 'left:14px;top:' + y + 'px'; lb.style.cssText = 'left:' + (S.b.x + 14) + 'px;top:' + y + 'px'; }
+  else { divEl.style.cssText = 'left:0;top:' + S.b.y + 'px;width:100%;height:2px'; la.style.cssText = 'left:10px;top:' + (S.b.y - 34) + 'px'; lb.style.cssText = 'left:10px;top:' + (S.b.y + S.b.h - 34) + 'px'; }
+  for (const [cam, R] of [[camL, S.a], [camR, S.b]]) { cam.aspect = R.w / R.h; const tf = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)); const d = Math.max(2.35 / (tf * cam.aspect), 1.25 / tf);
+    cam.position.set(0, 1.15 + d * .38, DESK_Z + d * .92); cam.lookAt(0, .95, DESK_Z - .1); cam.updateProjectionMatrix(); } }
+addEventListener('resize', () => { if (split) layoutSplit(); });
+document.querySelectorAll('[data-view]').forEach((b) => b.addEventListener('click', () => { setView(b.dataset.view); const T = { home: '全景', front: '正对镜面', iso: '侧角俯瞰', split: '双视角分屏：左「镜内视角」，右「现实视角」' }; if (b.dataset.view !== 'home') toast('镜头：' + T[b.dataset.view], 2000); }));
 
+/* 模型 tab: mirror type / material mode / prop actions */
+let switchAnim = null;
+function setMirrorType(k, quiet) { if (!MIRRORS[k] || (k === mtype && !quiet)) { if (!quiet) toast('当前已经是' + MIRRORS[k].name, 1600); return; }
+  document.querySelectorAll('[data-mirror]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.mirror === k));
+  const old = MIRRORS[mtype]; applyMirrorType(k); stats.mirrorSwitches++;
+  if (!reduced && old !== active) { old.group.visible = true; switchAnim = { t: 0, old: old.group, nu: active.group }; }
+  if (view === 'front') setView('front');
+  if (!quiet) { toast('镜面已切换：' + active.name + '（同步原点与对称映射已更新）', 2600); caption('现在用的是「' + active.name + '」<small>镜中操作从这面镜子的镜面发出，再同步到现实 · 概念示意</small>', 0); } }
+function setMat(mode) { applyMat(mode); document.querySelectorAll('[data-mat]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.mat === mode)); stats.matSwitches++; shadowDirty = 2;
+  const N = { pbr: 'PBR 材质（程序化木纹、布料、金属与陶瓷）', clay: '白模（只看几何造型）', wire: '线框（查看网格结构）' }; toast('材质：' + N[mode], 2200); }
+document.querySelectorAll('[data-mirror]').forEach((b) => b.addEventListener('click', () => setMirrorType(b.dataset.mirror)));
+document.querySelectorAll('[data-mat]').forEach((b) => b.addEventListener('click', () => setMat(b.dataset.mat)));
+document.querySelectorAll('[data-prop]').forEach((b) => b.addEventListener('click', () => runDemo(b.dataset.prop)));
 /* reset */
 function clearRun() { for (const r of rings) { r.on = false; r.s.visible = false; } for (const b of beams) { b.used = false; b.m.visible = false; } timers.length = 0; for (const p of pulses) p.sprites.forEach((s) => { s.visible = false; s.userData.used = false; s.material.opacity = 0; }); pulses.length = 0; busy = {}; }
 function resetStates() {
   clearRun();
   for (const w of [real, mirror]) for (const k in w.things) { const t = w.things[k]; t.state = false; if ('level' in t) t.level = 0; if (t.screen) { Object.keys(t.screen.T).forEach((x) => { t.screen.T[x] = 0; }); t.screen.ripples.length = 0; } }
-  syncDim(); for (const k of DEVS) devSt[k] = 'idle'; refreshIdle();
+  syncDim(); for (const k of DEVS) devSt[k] = 'idle'; refreshIdle(); resetProps();
 }
 $('#reset').addEventListener('click', () => { resetStates(); recv.phone = recv.laptop = recv.tablet = true; chipSync(); scn = null; scnSync(); setView('home'); caption('已重置。点镜子里的物体试试。', 0); });
 
@@ -496,28 +848,42 @@ addEventListener('keydown', (e) => { if (e.key === 'Escape' && !sheet.hidden) sh
 /* guide */
 document.querySelectorAll('[data-guide]').forEach((b) => b.addEventListener('click', () => {
   const g = b.dataset.guide;
-  if (g === '1') { setView(view === 'mirror' ? 'real' : 'mirror'); caption('视角已切换。也可以直接拖动画面旋转。<small>右上角「全景」回到默认视角</small>', 0); }
+  if (g === '1') { setView(view === 'front' ? 'iso' : 'front'); caption('视角已切换。也可以直接拖动画面旋转。<small>右上角「全景」回到默认视角，「双视角分屏」左右对照镜内与现实</small>', 0); }
   if (g === '2') { setView('home'); trigger('lamp', null, { to: !mirror.things.lamp.state }); }
   if (g === '3') { setTab('op'); caption('在下面「同步到」里点手机、电脑、平板，选中的设备才会收到同步。', 0); }
   if (g === '4') setTab('scene');
+  if (g === '5') { setTab('model'); runDemo('dragCube'); }
 }));
+
 
 /* ---------- loop ---------- */
 const clock = new THREE.Clock(); let time = 0, frames = 0, fpsT = 0, fps = 0;
+function renderAll() {
+  const sd = shadowDirty > 0; const W = innerWidth, H = innerHeight;
+  renderer.shadowMap.needsUpdate = sd; renderer.setRenderTarget(rt); renderer.render(mirror.scene, mcam); renderer.setRenderTarget(null);
+  if (!split) { renderer.setScissorTest(false); renderer.setViewport(0, 0, W, H); renderer.shadowMap.needsUpdate = sd; renderer.render(real.scene, camera); }
+  else { const S = splitRects(); renderer.setScissorTest(true); renderer.setScissor(0, 0, W, H); renderer.setViewport(0, 0, W, H); renderer.setClearColor(real.scene.background, 1); renderer.clear();
+    for (const [R, sc, cam] of [[S.a, mirror.scene, camL], [S.b, real.scene, camR]]) { const y = H - R.y - R.h; renderer.setScissor(R.x, y, R.w, R.h); renderer.setViewport(R.x, y, R.w, R.h); renderer.shadowMap.needsUpdate = sd; renderer.render(sc, cam); }
+    renderer.setScissorTest(false); renderer.setViewport(0, 0, W, H); stats.splitFrames++; }
+  if (shadowDirty > 0) shadowDirty--;
+}
 function frame() {
   requestAnimationFrame(frame);
   const dt = Math.min(clock.getDelta(), .05 * (window.__timeScale || 1)); time += dt;
   for (let i = timers.length - 1; i >= 0; i--) { timers[i].t -= dt; if (timers[i].t <= 0) { const f = timers[i].fn; timers.splice(i, 1); f(); } }
   if (intro.active) { intro.t += dt; const k = ease(clamp(intro.t / intro.dur)); camera.position.lerpVectors(intro.from, home.pos, k); camera.lookAt(home.tgt); if (intro.t >= intro.dur) endIntro(); }
   else if (flyTo) { flyTo.t += dt; const k = ease(clamp(flyTo.t / flyTo.dur)); camera.position.lerpVectors(flyTo.p0, flyTo.p1, k); controls.target.lerpVectors(flyTo.t0, flyTo.t1, k); if (flyTo.t >= flyTo.dur) flyTo = null; controls.update(); }
-  else controls.update();
-  // hover + hint highlight on mirror-world proxies
+  else if (!split) controls.update();
+  if (split) layoutSplit();
   let hintKey = null; if (hintOn) hintKey = mirrorNames[Math.floor(time / 1.1) % mirrorNames.length];
-  for (const p of mirror.proxies) { const k = p.userData.key; const target = Math.max(k === hoverKey ? .3 : (k === hintKey ? .16 + (reduced ? 0 : .1 * Math.sin(time * 6)) : 0), (mflash[k] || 0) * .45); p.material.opacity = damp(p.material.opacity, target, 14, dt); p.userData.edge.material.opacity = Math.min(1, p.material.opacity * 4); }
-  mirror.update(dt); real.update(dt); updatePulses(dt); updateRings(dt); for (const k in mflash) mflash[k] = Math.max(0, mflash[k] - dt / .9);
-  if (!reduced) sheenTex.offset.x = (time * .05) % 1; halo.material.opacity = (night ? .75 : .5) + (reduced ? 0 : Math.sin(time * 1.5) * .05);
-  renderer.setRenderTarget(rt); renderer.render(mirror.scene, mcam); renderer.setRenderTarget(null);
-  renderer.render(real.scene, camera);
+  for (const p of mirror.proxies) { const k = p.userData.key; const target = Math.max(k === hoverKey ? .3 : (k === hintKey ? .16 + (reduced ? 0 : .1 * Math.sin(time * 6)) : 0), (mflash[k] || 0) * .45, drag && drag.k === k ? .2 : 0); p.material.opacity = damp(p.material.opacity, target, 14, dt); p.userData.edge.material.opacity = Math.min(1, p.material.opacity * 4); }
+  mirror.update(dt); real.update(dt); updateProps(dt); updatePulses(dt); updateRings(dt); for (const k in mflash) mflash[k] = Math.max(0, mflash[k] - dt / .9);
+  let fl = 0; for (const k in mflash) fl = Math.max(fl, mflash[k]); for (const m of rimMats) m.opacity = .45 + fl * .5 + (reduced ? 0 : Math.sin(time * 1.5) * .05);
+  if (active.led) active.led.emissiveIntensity = night ? 2.2 : 1.4;
+  if (switchAnim) { switchAnim.t += dt / .7; const t = switchAnim.t; switchAnim.old.scale.y = Math.max(.001, 1 - ease(clamp(t * 2))); switchAnim.nu.scale.y = t < .5 ? .001 : Math.max(.001, ease(clamp((t - .5) * 2))); shadowDirty = 2;
+    if (t >= 1) { switchAnim.old.visible = switchAnim.old === active.group; switchAnim.old.scale.y = 1; switchAnim.nu.scale.y = 1; switchAnim = null; } }
+  for (const w of [real, mirror]) for (const k in w.things) if (w.things[k].kick > 0) shadowDirty = Math.max(shadowDirty, 1);
+  renderAll();
   frames++; fpsT += dt; if (fpsT >= 1) { fps = frames / fpsT; frames = 0; fpsT = 0; }
 }
 $('#loading').classList.add('hide'); setTimeout(() => { $('#loading').style.display = 'none'; }, 900);
@@ -525,19 +891,28 @@ setTimeout(() => { hintOn = true; }, reduced ? 200 : intro.dur * 1000 + 300);
 frame();
 
 /* test hooks (read-only helpers, no network) */
+const r3 = (v) => +v.toFixed(3);
 window.__mirrorDemo = {
   ready: true,
   reduced: () => reduced, sync: () => ({ ...devSt }), stats: () => ({ ...stats }), hover: () => hoverKey,
-  fps: () => fps,
-  night: () => night,
+  fps: () => fps, night: () => night,
   view: () => view, tab: () => tab, scenario: () => scn, cmp: () => cmp,
   recv: () => ({ ...recv }),
-  busy: () => Object.values(busy).some(Boolean) || pulses.length > 0,
+  busy: () => Object.values(busy).some(Boolean) || pulses.length > 0 || anyPropBusy(),
+  mirrorType: () => mtype, material: () => matMode, split: () => split,
+  meshCount: () => ({ real: real.meshes.length, mirror: mirror.meshes.length, assemblies: assemblyMeshes.length, wireNow: allModelMeshes().filter((o) => o.material === WIRE).length, clayNow: allModelMeshes().filter((o) => o.material === CLAY).length }),
+  assembly: () => Object.fromEntries(Object.keys(MIRRORS).map((k) => [k, { visible: MIRRORS[k].group.visible, scaleY: r3(MIRRORS[k].group.scale.y) }])),
+  props: () => Object.fromEntries(Object.keys(PS).map((k) => { const s = PS[k]; return [k, { mirror: { x: r3(s.mx), z: r3(s.mz), ang: r3(s.mAng) }, real: { x: r3(s.rx), z: r3(s.rz), ang: r3(s.rAng) }, target: { x: r3(s.tx), z: r3(s.tz), ang: r3(s.tAng) }, dragging: s.dragging, releasing: s.releasing, overshoot: +s.overshoot.toFixed(4), moves: s.moves, twists: s.twists }]; })),
+  trajectory: () => ({ visible: link.visible && linkMat.opacity > .05, dashed: !!linkMat.isLineDashedMaterial, opacity: r3(linkMat.opacity), trailPoints: trailGeo.drawRange.count, marker: r3(marker.userData.mat.opacity) }),
+  propScreenPos: (key) => { const p = glassPoint(propWorld(mirror, key).sub(new THREE.Vector3(0, .07, 0))).project(camera); const r = canvas.getBoundingClientRect(); return { x: (p.x + 1) / 2 * r.width + r.left, y: (1 - p.y) / 2 * r.height + r.top }; },
+  deskScreenPos: (x, z) => { const w = mirror.desk.localToWorld(new THREE.Vector3(x, devY, z)); const p = glassPoint(w).project(camera); const r = canvas.getBoundingClientRect(); return { x: (p.x + 1) / 2 * r.width + r.left, y: (1 - p.y) / 2 * r.height + r.top }; },
   state: () => Object.fromEntries(Object.keys(real.things).map((k) => [k, { mirror: mirror.things[k].state, real: real.things[k].state, level: real.things[k].level, realVisual: k === 'lamp' ? +real.things[k].lv.toFixed(2) : k === 'curtain' ? +real.things[k].o.toFixed(2) : (k === 'speaker' || k === 'ac') ? +real.things[k].lv.toFixed(2) : +real.things[k].screen.L.awake.toFixed(2) }])),
   screens: () => Object.fromEntries(DEVS.map((k) => [k, { ...Object.fromEntries(Object.entries(real.things[k].screen.L).map(([a, b]) => [a, +b.toFixed(2)])) }])),
-  mirrorScreenPos: (key) => { const t = mirror.things[key]; const wp = t.pos().project(mcam); const mp = new THREE.Vector3(wp.x * MW / 2, MY + wp.y * MH / 2, MZ).applyMatrix4(real.root.matrixWorld).project(camera); const r = canvas.getBoundingClientRect(); return { x: (mp.x + 1) / 2 * r.width + r.left, y: (1 - mp.y) / 2 * r.height + r.top }; },
+  mirrorScreenPos: (key) => { const p = mirrorPointWorld(mirror.things[key]).project(camera); const r = canvas.getBoundingClientRect(); return { x: (p.x + 1) / 2 * r.width + r.left, y: (1 - p.y) / 2 * r.height + r.top }; },
   // renders one frame and samples pixels in the same task, so the drawing buffer is still valid
-  sample: () => { renderer.setRenderTarget(rt); renderer.render(mirror.scene, mcam); renderer.setRenderTarget(null); renderer.render(real.scene, camera); const gl = renderer.getContext(); const W = gl.drawingBufferWidth, H = gl.drawingBufferHeight; const px = new Uint8Array(4); const seen = new Set(); let lum = 0, n = 0; for (let i = 1; i < 12; i++) for (let j = 1; j < 12; j++) { gl.readPixels(Math.floor(W * i / 12), Math.floor(H * j / 12), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); seen.add((px[0] >> 4) + ',' + (px[1] >> 4) + ',' + (px[2] >> 4)); lum += px[0] + px[1] + px[2]; n++; } return { colors: seen.size, avg: lum / n / 3, w: W, h: H }; },
+  sample: () => { shadowDirty = 1; renderAll(); const gl = renderer.getContext(); const W = gl.drawingBufferWidth, H = gl.drawingBufferHeight; const px = new Uint8Array(4); const seen = new Set(), sl = new Set(), sr = new Set(); const grid = []; let lum = 0, n = 0;
+    for (let i = 1; i < 16; i++) for (let j = 1; j < 16; j++) { gl.readPixels(Math.floor(W * i / 16), Math.floor(H * j / 16), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); const key = (px[0] >> 4) + ',' + (px[1] >> 4) + ',' + (px[2] >> 4); seen.add(key); (i < 8 ? sl : i > 8 ? sr : seen).add(key); grid.push(px[0], px[1], px[2]); lum += px[0] + px[1] + px[2]; n++; }
+    return { colors: seen.size, avg: lum / n / 3, w: W, h: H, left: sl.size, right: sr.size, grid }; },
   introActive: () => intro.active,
   skipIntro: () => endIntro(),
   setRecv: (k, v) => { recv[k] = v; chipSync(); },

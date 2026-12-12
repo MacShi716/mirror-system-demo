@@ -36,14 +36,94 @@ def scn_notice(pg, k, sid, want_night):
     else:
         check(f'{k}: scenario {sid} no mode notice when theme unchanged', not (r['shown'] and '已切至' in r['toast']) and '已自动切至' not in r['cap'], r)
 
+
+def rects(pg, sels):
+    return pg.evaluate('(s) => Object.fromEntries(s.map(x => { const e = document.querySelector(x); const b = e.getBoundingClientRect(); return [x, [b.left, b.top, b.right, b.bottom]]; }))', sels)
+def inter(a, c): return not (a[2] <= c[0] or c[2] <= a[0] or a[3] <= c[1] or c[3] <= a[1])
+def diff(s1, s2):
+    g1, g2 = s1['grid'], s2['grid']; return sum(abs(x - y) for x, y in zip(g1, g2)) / len(g1)
+def settled(pg, key):
+    return wait(pg, '(() => { const p = __mirrorDemo.props().%s; return !p.dragging && !p.releasing && Math.abs(p.real.x - p.target.x) < .002 && Math.abs(p.real.z - p.target.z) < .002; })()' % key, 40000)
+def feature_tests(pg, k, vp, mobile, red, shots=True):
+    pg.evaluate(TOAST_OBS); pg.evaluate('window.__timeScale = 3')
+    # --- pointer drag of a prop inside the mirror (desktop pointer) ---
+    if not mobile:
+        p0 = pg.evaluate('__mirrorDemo.props().cup'); a = pg.evaluate('__mirrorDemo.propScreenPos("cup")'); b2 = pg.evaluate('__mirrorDemo.deskScreenPos(-1.2, .3)')
+        pg.mouse.move(a['x'], a['y']); pg.mouse.down()
+        for i in range(1, 9): pg.mouse.move(a['x'] + (b2['x'] - a['x']) * i / 8, a['y'] + (b2['y'] - a['y']) * i / 8); pg.wait_for_timeout(60)
+        tr = pg.evaluate('[__mirrorDemo.trajectory(), __mirrorDemo.props().cup]')
+        check(f'{k}: pointer-drag cup in mirror -> dashed trajectory + snap marker', tr[0]['visible'] and tr[0]['dashed'] and tr[0]['marker'] > .3 and tr[1]['dragging'], tr)
+        if shots: pg.screenshot(path=os.path.join(SHOTS, f'{k}-10-drag-trajectory.png'))
+        pg.mouse.up()
+        ok = settled(pg, 'cup'); p1 = pg.evaluate('__mirrorDemo.props().cup')
+        check(f'{k}: pointer-drag release -> real cup springs to snapped slot', ok and abs(p1['target']['x'] - p0['target']['x']) > .3 and abs(p1['real']['x'] - p1['target']['x']) < .002, [p0, p1])
+    # --- accessible buttons: 拖拽魔方 ---
+    pg.click('[data-tab=model]'); wait(pg, '!__mirrorDemo.busy()', 30000)
+    c0 = pg.evaluate('__mirrorDemo.props().cube'); st0 = pg.evaluate('__mirrorDemo.stats()')
+    pg.click('[data-prop=dragCube]')
+    check(f'{k}: 拖拽魔方 -> sync status 同步中 immediately', pg.evaluate('__mirrorDemo.sync().phone') == 'syncing')
+    vis = wait(pg, '__mirrorDemo.trajectory().visible && __mirrorDemo.trajectory().trailPoints > 2', 15000)
+    check(f'{k}: 拖拽魔方 shows dashed trajectory (LineDashedMaterial) + trail', vis and pg.evaluate('__mirrorDemo.trajectory().dashed'), pg.evaluate('__mirrorDemo.trajectory()'))
+    if shots and mobile: pg.screenshot(path=os.path.join(SHOTS, f'{k}-10-drag-trajectory.png'))
+    ok = settled(pg, 'cube'); c1 = pg.evaluate('__mirrorDemo.props().cube')
+    check(f'{k}: 拖拽魔方 real cube moved + snapped onto grid', ok and abs(c1['target']['x'] - c0['target']['x']) > .3 and abs(round(c1['real']['x'] / .15) * .15 - c1['real']['x']) < .002, [c0, c1])
+    if red: check(f'{k}: reduced-motion -> spring settles without bounce', c1['overshoot'] < .001, c1)
+    else: check(f'{k}: elastic spring overshoot observed (弹性吸附)', c1['overshoot'] > .002, c1)
+    check(f'{k}: drag snap toast + devices 已同步', wait(pg, 'window.__toastLog.some(e => e.text.includes("现实魔方已弹性吸附"))', 10000) and pg.evaluate('__mirrorDemo.sync().phone') == 'done', pg.evaluate('[window.__toastLog.map(e=>e.text), __mirrorDemo.sync()]'))
+    # 旋转魔方
+    pg.click('[data-prop=rotateCube]')
+    ok = wait(pg, '(() => { const p = __mirrorDemo.props().cube; return p.twists >= 1 && !p.releasing && Math.abs(p.real.ang - p.target.ang) < .004 && p.target.ang > 1.5; })()', 90000)
+    check(f'{k}: 旋转魔方 -> real top layer rotates 90° in sync', ok and wait(pg, 'window.__toastLog.some(e => e.text.includes("顶层转动已同步"))', 8000), pg.evaluate('__mirrorDemo.props().cube'))
+    for act, key in (('moveCup', 'cup'), ('moveFrame', 'frame')):
+        q0 = pg.evaluate(f'__mirrorDemo.props().{key}'); pg.click(f'[data-prop={act}]'); ok = settled(pg, key); q1 = pg.evaluate(f'__mirrorDemo.props().{key}')
+        check(f'{k}: {act} moves real {key} with snap', ok and (abs(q1['target']['x'] - q0['target']['x']) + abs(q1['target']['z'] - q0['target']['z'])) > .2, [q0, q1])
+    # --- mirror types ---
+    prev = pg.evaluate('__mirrorDemo.sample()')
+    for t, nm in (('floor', '落地大镜'), ('vanity', '桌面梳妆镜'), ('bifold', '双面折角镜')):
+        pg.click(f'[data-mirror={t}]')
+        ok = wait(pg, f'__mirrorDemo.mirrorType() === "{t}" && __mirrorDemo.assembly().{t}.visible && __mirrorDemo.assembly().{t}.scaleY === 1 && Object.entries(__mirrorDemo.assembly()).every(([x, v]) => x === "{t}" || !v.visible)', 15000)
+        s = pg.evaluate('__mirrorDemo.sample()'); d = diff(prev, s); prev = s
+        check(f'{k}: mirror type {nm} switches + scene pixels change', ok and d > 2 and s['colors'] >= 10 and pg.get_attribute(f'[data-mirror={t}]', 'aria-pressed') == 'true', {'diff': d, 'asm': pg.evaluate('__mirrorDemo.assembly()')})
+        check(f'{k}: mirror type {nm} toast', wait(pg, 'window.__toastLog.some(e => e.text.includes("镜面已切换：%s"))' % nm, 8000))
+        pos = pg.evaluate('__mirrorDemo.mirrorScreenPos("tablet")'); check(f'{k}: {nm} sync origin on screen', 0 <= pos['x'] <= vp['width'] and 0 <= pos['y'] <= vp['height'], pos)
+        if shots: pg.screenshot(path=os.path.join(SHOTS, f'{k}-11-mirror-{t}.png'))
+    pg.click('.q[data-q=lamp]') if False else None
+    # --- material modes ---
+    base = pg.evaluate('__mirrorDemo.sample()')
+    for m, nm, fld in (('clay', '白模', 'clayNow'), ('wire', '线框', 'wireNow'), ('pbr', 'PBR', None)):
+        pg.click(f'[data-mat={m}]'); pg.wait_for_timeout(300); s = pg.evaluate('__mirrorDemo.sample()'); mc = pg.evaluate('__mirrorDemo.meshCount()')
+        okm = pg.evaluate('__mirrorDemo.material()') == m and (mc[fld] > 200 if fld else mc['clayNow'] == 0 and mc['wireNow'] == 0)
+        check(f'{k}: material {nm} applied + pixels change', okm and (diff(base, s) > 2 if fld else diff(base, s) < 3) and s['colors'] >= 6, {'diff': diff(base, s), 'mc': mc})
+        check(f'{k}: material {nm} toast', wait(pg, 'window.__toastLog.some(e => e.text.includes("材质：%s"))' % nm, 8000))
+        if shots and fld: pg.screenshot(path=os.path.join(SHOTS, f'{k}-12-material-{m}.png'))
+    if shots: pg.screenshot(path=os.path.join(SHOTS, f'{k}-12-material-pbr.png'))
+    # --- camera presets incl. true split screen ---
+    for v in ('front', 'iso'):
+        pg.click(f'[data-view={v}]'); check(f'{k}: camera preset {v}', pg.evaluate('__mirrorDemo.view()') == v and not pg.evaluate('__mirrorDemo.split()'))
+        pg.wait_for_timeout(1300)
+        if shots: pg.screenshot(path=os.path.join(SHOTS, f'{k}-13-view-{v}.png'))
+    f0 = pg.evaluate('__mirrorDemo.stats().splitFrames'); pg.click('[data-view=split]')
+    ok = wait(pg, f'__mirrorDemo.split() && __mirrorDemo.stats().splitFrames > {f0} + 1', 15000)
+    s = pg.evaluate('__mirrorDemo.sample()')
+    check(f'{k}: split-screen renders two viewports (scissor)', ok and s['left'] >= 6 and s['right'] >= 6, {'left': s['left'], 'right': s['right']})
+    labs = pg.evaluate('[...document.querySelectorAll("#split .sl")].map(e => e.textContent)')
+    R = rects(pg, ['#split .sl.l', '#split .sl.r', '#split .div', '.brand', '.dn', '.tools', '.panel'])
+    cl = [(x, y) for x in ('#split .sl.l', '#split .sl.r') for y in ('#split .sl.l', '#split .sl.r', '.brand', '.dn', '.tools', '.panel') if x != y and inter(R[x], R[y])]
+    off = [x for x in ('#split .sl.l', '#split .sl.r') if R[x][0] < 0 or R[x][2] > vp['width'] or R[x][1] < 0 or R[x][3] > vp['height']]
+    check(f'{k}: split divider + labels 镜内视角 | 现实视角 visible, no overlap', pg.is_visible('#split .div') and labs == ['镜内视角', '现实视角'] and not cl and not off, {'cl': cl, 'off': off, 'R': R})
+    if shots: pg.screenshot(path=os.path.join(SHOTS, f'{k}-14-split.png'))
+    pg.click('[data-view=home]'); check(f'{k}: leaving split restores single view', not pg.evaluate('__mirrorDemo.split()') and pg.is_hidden('#split'))
+    pg.click('[data-tab=op]'); pg.evaluate('window.__timeScale = 4'); wait(pg, '!__mirrorDemo.busy()', 30000)
+
 VIEWPORTS = {'desktop': ({'width': 1280, 'height': 800}, False), 'mobile': ({'width': 390, 'height': 844}, True)}
 with sync_playwright() as p:
     b = p.chromium.launch(args=['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'])
     for vname, (vp, mobile) in VIEWPORTS.items():
       for mode in ('day', 'night'):
         k = f'{vname}-{mode}'
+        if os.environ.get('ONLY') and k not in os.environ['ONLY'].split(','): continue
         ctx = b.new_context(viewport=vp, is_mobile=mobile, has_touch=mobile, device_scale_factor=2 if mobile else 1)
-        pg = ctx.new_page(); errs = []; ext = []; failed = []; bad = []
+        pg = ctx.new_page(); pg.set_default_timeout(120000); errs = []; ext = []; failed = []; bad = []
         pg.on('console', lambda m: errs.append(m.text) if m.type == 'error' else None)
         pg.on('pageerror', lambda e: errs.append('pageerror ' + str(e)))
         pg.on('request', lambda r: ext.append(r.url) if urlparse(r.url).netloc not in (HOST, '') and not r.url.startswith(('data:', 'blob:')) else None)
@@ -69,6 +149,7 @@ with sync_playwright() as p:
         offscreen = [n for n, bx in boxes.items() if bx[0] < 0 or bx[2] > vp['width'] + .5 or bx[3] > vp['height'] + .5]
         check(f'{k}: UI blocks do not overlap / stay on screen', not clashes and not offscreen, {'clash': clashes, 'off': offscreen, 'boxes': boxes})
         pg.screenshot(path=os.path.join(SHOTS, f'{k}-1-initial.png'))
+        feature_tests(pg, k, vp, mobile, False)
         # direct click on an object INSIDE the mirror (true raycast through the mirror)
         pos = pg.evaluate('__mirrorDemo.mirrorScreenPos("speaker")')
         if not mobile:
@@ -131,7 +212,7 @@ with sync_playwright() as p:
             try: pg.wait_for_function('s => parseFloat(getComputedStyle(document.querySelector(s)).scale) < 1', arg=sel, timeout=4000)
             except Exception: pass
             sc = pg.eval_on_selector(sel, 'e => getComputedStyle(e).scale'); pg.mouse.move(2, 2); pg.mouse.up(); return sc
-        for sel, nm in (('.tabs button[data-tab=op]', 'tab'), ('[data-view=mirror]', 'view preset'), ('#cmpDemo', 'action button')):
+        for sel, nm in (('.tabs button[data-tab=op]', 'tab'), ('[data-view=front]', 'view preset'), ('#cmpDemo', 'action button')):
             sc = pressed(sel); check(f'{k}: {nm} :active press scale', sc != 'none' and float(sc.split()[0]) < 1, sc)
         pg.click('[data-tab=op]'); pg.click('[data-view=home]')
         sc = pressed('.chip[data-dev=phone]'); check(f'{k}: device chip :active press scale', sc != 'none' and float(sc.split()[0]) < 1, sc)
@@ -149,10 +230,10 @@ with sync_playwright() as p:
         pg.evaluate('document.activeElement && document.activeElement.blur()')
         pg.click('[data-tab=op]')
         # camera presets
-        for v in ('mirror', 'real', 'home'):
+        for v in ('front', 'iso', 'home'):
             pg.click(f'[data-view={v}]'); check(f'{k}: camera preset {v}', pg.evaluate('__mirrorDemo.view()') == v and pg.get_attribute(f'[data-view={v}]', 'aria-pressed') == 'true')
-        pg.click('[data-view=mirror]'); pg.wait_for_timeout(1500)
-        pg.screenshot(path=os.path.join(SHOTS, f'{k}-3-view-mirror.png')); pg.click('[data-view=home]')
+        pg.click('[data-view=front]'); pg.wait_for_timeout(1500)
+        pg.screenshot(path=os.path.join(SHOTS, f'{k}-3-view-front.png')); pg.click('[data-view=home]')
         # scenarios
         pg.click('[data-tab=scene]'); check(f'{k}: scene tab', pg.is_visible('[data-scn=home]'))
         sc = pressed('.scn button[data-scn=work]'); check(f'{k}: scenario button :active press scale', sc != 'none' and float(sc.split()[0]) < 1, sc)
@@ -182,7 +263,7 @@ with sync_playwright() as p:
         # guide
         pg.click('[data-tab=guide]'); sc = pressed('.guide button[data-guide="2"]'); check(f'{k}: guide step button :active press scale', sc != 'none' and float(sc.split()[0]) < 1, sc)
         pg.click('[data-tab=guide]'); pg.click('[data-guide="4"]'); check(f'{k}: guide step 4 opens scenes', pg.evaluate('__mirrorDemo.tab()') == 'scene')
-        pg.click('[data-tab=guide]'); pg.click('[data-guide="1"]'); check(f'{k}: guide step 1 switches view', pg.evaluate('__mirrorDemo.view()') in ('mirror', 'real'))
+        pg.click('[data-tab=guide]'); pg.click('[data-guide="1"]'); check(f'{k}: guide step 1 switches view', pg.evaluate('__mirrorDemo.view()') in ('front', 'iso'))
         pg.screenshot(path=os.path.join(SHOTS, f'{k}-7-guide.png'))
         # reset
         pg.click('#reset'); pg.wait_for_timeout(500)
@@ -199,8 +280,9 @@ with sync_playwright() as p:
     # ---- prefers-reduced-motion: reduce ----
     for vname, (vp, mobile) in VIEWPORTS.items():
         k = f'reduced-{vname}'
+        if os.environ.get('ONLY') and k not in os.environ['ONLY'].split(','): continue
         ctx = b.new_context(viewport=vp, is_mobile=mobile, has_touch=mobile, device_scale_factor=2 if mobile else 1, reduced_motion='reduce')
-        pg = ctx.new_page(); errs = []; ext = []; failed = []; bad = []
+        pg = ctx.new_page(); pg.set_default_timeout(120000); errs = []; ext = []; failed = []; bad = []
         pg.on('console', lambda m: errs.append(m.text) if m.type == 'error' else None)
         pg.on('pageerror', lambda e: errs.append('pageerror ' + str(e)))
         pg.on('request', lambda r: ext.append(r.url) if urlparse(r.url).netloc not in (HOST, '') and not r.url.startswith(('data:', 'blob:')) else None)
@@ -232,9 +314,10 @@ with sync_playwright() as p:
         pg.screenshot(path=os.path.join(SHOTS, f'{k}-1-feedback.png'))
         check(f'{k}: toast auto-dismisses', wait(pg, '!document.querySelector("#toast").classList.contains("show")', 9000))
         wait(pg, '!__mirrorDemo.busy()', 20000)
+        feature_tests(pg, k, vp, mobile, True, shots=False)
         pg.click('[data-tab=scene]'); scn_notice(pg, k, 'home', True)
         check(f'{k}: scenario completes', wait(pg, '(() => { const s = __mirrorDemo.state(); return s.ac.real && s.lamp.level === .7 && !s.curtain.real; })()', 60000), pg.evaluate('__mirrorDemo.state()'))
-        pg.click('[data-view=mirror]'); check(f'{k}: camera preset applies', pg.evaluate('__mirrorDemo.view()') == 'mirror')
+        pg.click('[data-view=front]'); check(f'{k}: camera preset applies', pg.evaluate('__mirrorDemo.view()') == 'front')
         pg.click('label.dn'); check(f'{k}: day/night toggles + toast', wait(pg, '!__mirrorDemo.night()', 3000) and '日间' in pg.inner_text('#toast'), pg.inner_text('#toast'))
         ov = pg.evaluate('[document.documentElement.scrollWidth, document.documentElement.clientWidth]')
         check(f'{k}: no horizontal overflow', ov[0] <= ov[1], ov)
