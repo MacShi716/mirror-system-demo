@@ -147,6 +147,15 @@ TX.rug = cvTex(512, 512, (g, W) => { g.fillStyle = '#3f7f86'; g.fillRect(0, 0, W
   _seed = 8; for (let i = 0; i < 8000; i++) { g.fillStyle = 'rgba(0,0,0,' + rnd() * .08 + ')'; g.fillRect(rnd() * W, rnd() * W, 1.5, 1.5); } });
 TX.steam = cvTex(64, 128, (g) => { for (let i = 0; i < 9; i++) { const y = 120 - i * 13, x = 32 + Math.sin(i * .9) * 10; const r = g.createRadialGradient(x, y, 0, x, y, 14); r.addColorStop(0, 'rgba(255,255,255,' + (.35 - i * .03) + ')'); r.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = r; g.fillRect(0, 0, 64, 128); } });
 
+TX.brushed = cvTex(256, 64, (g, W, H) => { g.fillStyle = '#b9bdc3'; g.fillRect(0, 0, W, H); _seed = 31; for (let i = 0; i < 260; i++) { g.fillStyle = 'rgba(' + (rnd() < .5 ? '60,64,70' : '255,255,255') + ',' + rnd() * .18 + ')'; g.fillRect(0, rnd() * H, W, .6 + rnd()); } }, true, [2, 1]);
+TX.clockFace = cvTex(256, 256, (g, W) => { const c = W / 2; g.fillStyle = '#f6f2ea'; g.fillRect(0, 0, W, W); g.strokeStyle = '#1e2228'; g.lineCap = 'round';
+  for (let i = 0; i < 60; i++) { const a = i / 60 * Math.PI * 2, big = i % 5 === 0; g.lineWidth = big ? 7 : 2.5; const r0 = big ? 90 : 104, r1 = 116; g.beginPath(); g.moveTo(c + Math.sin(a) * r0, c - Math.cos(a) * r0); g.lineTo(c + Math.sin(a) * r1, c - Math.cos(a) * r1); g.stroke(); }
+  g.fillStyle = '#c79a4b'; g.beginPath(); g.arc(c, c - 62, 7, 0, 7); g.fill(); });
+TX.rainbow = cvTex(64, 256, (g, W, H) => { const gr = g.createLinearGradient(0, 0, W, 0); ['#ff3b3b', '#ff9a2e', '#ffe53b', '#3bff6a', '#3bc8ff', '#5b5bff', '#c23bff'].forEach((c, i) => gr.addColorStop(i / 6, c)); g.fillStyle = gr; g.fillRect(0, 0, W, H);
+  g.globalCompositeOperation = 'destination-in'; const m = g.createLinearGradient(0, 0, 0, H); m.addColorStop(0, 'rgba(0,0,0,0)'); m.addColorStop(.5, 'rgba(0,0,0,1)'); m.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = m; g.fillRect(0, 0, W, H); });
+TX.fan = cvTex(256, 128, (g, W, H) => { const C = ['#ff3b3b', '#ff9a2e', '#ffe53b', '#3bff6a', '#3bc8ff', '#5b5bff', '#c23bff']; C.forEach((c, i) => { g.fillStyle = c; g.beginPath(); g.moveTo(0, H / 2); g.lineTo(W, H * i / 7); g.lineTo(W, H * (i + 1) / 7); g.closePath(); g.fill(); });
+  g.globalCompositeOperation = 'destination-in'; const m = g.createLinearGradient(0, 0, W, 0); m.addColorStop(0, 'rgba(0,0,0,0)'); m.addColorStop(.25, 'rgba(0,0,0,.9)'); m.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = m; g.fillRect(0, 0, W, H); });
+
 /* ---------- world (built twice: the real room and the mirror copy) ---------- */
 let night = false;
 const PALETTE = {
@@ -155,7 +164,9 @@ const PALETTE = {
 };
 const RH = 4.6, ZB = -3.5, ZF = 16, ZM = (ZB + ZF) / 2, DESK_Z = -1.9, TOP = .812, devY = .822;
 const FOOT = [[-1.75, -.35, .2, .2], [-.65, -.12, .5, .37], [.6, -.17, .42, .24], [1.25, 0, .22, .17], [1.8, -.32, .24, .24], [0, -.5, .2, .15]];
-const PROPS = { cube: { name: '魔方', r: .17, home: [-1.65, .3] }, cup: { name: '茶杯', r: .15, home: [.15, .3] }, frame: { name: '相框', r: .2, home: [1.35, -.45] } };
+const PROPS = { cube: { name: '魔方', r: .17, home: [-1.65, .3] }, cup: { name: '茶杯', r: .15, home: [.15, .3] }, frame: { name: '相框', r: .2, home: [1.35, -.45] }, clock: { name: '摆钟', r: .16, home: [-1.2, .45], extra: true }, plant: { name: '盆栽', r: .15, home: [.6, .3], extra: true }, prism: { name: '棱镜', r: .13, home: [1.65, .3], extra: true } };
+const PBR_ONLY = [];
+const MOVE_ACT = { moveCup: 'cup', moveFrame: 'frame', moveClock: 'clock', movePlant: 'plant', movePrism: 'prism' };
 const STICK = { U: 0xf4f4f0, D: 0xffd51f, F: 0x1fa34a, B: 0x1f5fd6, R: 0xd8282d, L: 0xff7a1a };
 
 function buildWorld(isMirror) {
@@ -370,7 +381,53 @@ function buildWorld(isMirror) {
     const ks = at(new THREE.Mesh(new THREE.BoxGeometry(.05, .3, .008), std(0x3a2a1e)), 0, .14, -.08); ks.rotation.x = .48; g.add(ks);
     props.frame = { group: g, tilt }; addProxy('frame', g, 0, .2, -.02, .36, .44, .22);
   }
-  for (const k in PROPS) { props[k].group.position.set(PROPS[k].home[0], devY, PROPS[k].home[1]); }
+
+  /* ---- v3.1 自由布景道具：极简机械摆钟 / 小盆栽 / 玻璃棱镜 ---- */
+  { // 极简机械摆钟: walnut plinth, brushed-metal frame, CanvasTexture face, brass rod + swinging bob
+    const g = new THREE.Group(); desk.add(g);
+    const wood = std(0xffffff, { map: TX.walnut, roughness: .45 }), brushed = std(0xd2d5da, { map: TX.brushed, metalness: .9, roughness: .3 }), brassC = std(0xd4ad62, { metalness: 1, roughness: .22 }), ink = std(0x1b1d22, { roughness: .4 });
+    g.add(at(slab(.27, .15, .03, .02, wood, .006), 0, .015, 0));
+    for (const s of [-1, 1]) g.add(at(cyl(.012, .012, .012, brassC, 12), s * .1, .006, .05), at(cyl(.012, .012, .012, brassC, 12), s * .1, .006, -.05));
+    g.add(at(new THREE.Mesh(frameGeo(.22, .44, .17, .39, .06, .006), brushed), 0, .25, 0));
+    g.add(at(new THREE.Mesh(new THREE.BoxGeometry(.17, .39, .01), wood), 0, .25, -.022));
+    g.add(at(new THREE.Mesh(new THREE.BoxGeometry(.24, .012, .07), brushed), 0, .476, 0));
+    const face = at(new THREE.Mesh(new THREE.CircleGeometry(.07, 48), std(0xffffff, { map: TX.clockFace, roughness: .5 })), 0, .37, -.012); g.add(face);
+    const bez = at(new THREE.Mesh(new THREE.TorusGeometry(.071, .006, 10, 48), brassC), 0, .37, -.011); g.add(bez);
+    const hourHand = at(new THREE.Group(), 0, .37, -.008), minHand = at(new THREE.Group(), 0, .37, -.006); g.add(hourHand, minHand);
+    hourHand.add(at(new THREE.Mesh(new THREE.BoxGeometry(.008, .045, .003), ink), 0, .018, 0)); minHand.add(at(new THREE.Mesh(new THREE.BoxGeometry(.005, .062, .003), ink), 0, .026, 0));
+    g.add(at(cyl(.006, .006, .01, brassC, 12), 0, .37, -.004)); g.children[g.children.length - 1].rotation.x = Math.PI / 2;
+    const pend = at(new THREE.Group(), 0, .29, -.008); g.add(pend);
+    const rod = at(cyl(.003, .003, .16, brassC, 8), 0, -.08, 0); const bob = at(cyl(.028, .028, .008, brushed, 32), 0, -.165, 0); bob.rotation.x = Math.PI / 2; const bobRim = at(new THREE.Mesh(new THREE.TorusGeometry(.028, .003, 8, 32), brassC), 0, -.165, 0);
+    pend.add(rod, bob, bobRim, at(cyl(.007, .007, .012, brassC, 12), 0, 0, 0)); pend.traverse((o) => { if (o.isMesh) o.userData.noCast = true; });
+    props.clock = { group: g, pend, hourHand, minHand }; addProxy('clock', g, 0, .25, 0, .3, .5, .2);
+  }
+  { // 小盆栽: lathe terracotta pot + glazed saucer, soil, curved tube stems, glossy layered leaves
+    const g = new THREE.Group(); desk.add(g);
+    const terra = std(0xc46a45, { roughness: .78 }), glaze = new THREE.MeshPhysicalMaterial({ color: 0xe9e2d6, roughness: .25, clearcoat: .7 });
+    g.add(lathe([[0, 0], [.088, 0], [.095, .006], [.093, .017], [.07, .019], [0, .019]], glaze, 40));
+    g.add(lathe([[0, .017], [.05, .017], [.056, .022], [.067, .1], [.074, .108], [.08, .114], [.079, .126], [.07, .125], [.066, .116], [0, .116]], terra, 40));
+    g.add(at(cyl(.064, .064, .006, std(0x3b2a1e, { roughness: 1, bumpMap: TX.plasterBump, bumpScale: 2 }), 32), 0, .113, 0));
+    const stemM = std(0x4f7d33, { roughness: .6 }); const lm1 = new THREE.MeshPhysicalMaterial({ color: 0x2f8f4e, roughness: .35, clearcoat: .8, clearcoatRoughness: .2, side: THREE.DoubleSide }), lm2 = new THREE.MeshPhysicalMaterial({ color: 0x4caa62, roughness: .35, clearcoat: .8, clearcoatRoughness: .2, side: THREE.DoubleSide });
+    const ls = new THREE.Shape(); ls.moveTo(0, 0); ls.bezierCurveTo(.032, .02, .036, .062, 0, .105); ls.bezierCurveTo(-.036, .062, -.032, .02, 0, 0);
+    const leafGeo = new THREE.ShapeGeometry(ls, 10); { const p = leafGeo.attributes.position; for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i); p.setZ(i, -Math.pow(x / .036, 2) * .012 + y * y * .6); } leafGeo.computeVertexNormals(); }
+    _seed = 41; const LAY = [[6, .2, .07, .32], [5, .27, .045, .8], [3, .32, .02, 1.2]];
+    LAY.forEach(([n, h, rad, el], li) => { for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2 + li * .7 + rnd() * .4, hh = h + rnd() * .04, dx = Math.sin(a) * rad, dz = Math.cos(a) * rad;
+      const curve = new THREE.CatmullRomCurve3([new THREE.Vector3(0, .113, 0), new THREE.Vector3(dx * .25, .113 + (hh - .113) * .45, dz * .25), new THREE.Vector3(dx * .75, hh - .02, dz * .75), new THREE.Vector3(dx, hh, dz)]);
+      g.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 14, .0032, 5), stemM));
+      const lg = at(new THREE.Group(), dx, hh, dz); lg.rotation.y = a; const lf = new THREE.Mesh(leafGeo, (i + li) % 2 ? lm1 : lm2); lf.rotation.x = Math.PI / 2 - el; const sc = .85 + rnd() * .4 - li * .12; lf.scale.setScalar(sc); lg.add(lf); g.add(lg); } });
+    props.plant = { group: g }; addProxy('plant', g, 0, .2, 0, .26, .42, .26);
+  }
+  { // 玻璃棱镜: triangular physical glass with iridescence, spectral sheet inside, rainbow fan on the desk, stand pad
+    const g = new THREE.Group(); desk.add(g);
+    g.add(at(cyl(.075, .08, .014, std(0x2a2e36, { metalness: .6, roughness: .3 }), 40), 0, .007, 0), at(cyl(.068, .068, .003, std(0x3c4350, { roughness: 1 }), 40), 0, .0155, 0));
+    const glassM = new THREE.MeshPhysicalMaterial({ color: 0xeaf7ff, metalness: 0, roughness: .03, transparent: true, opacity: .34, clearcoat: 1, clearcoatRoughness: .02, ior: 1.52, iridescence: 1, iridescenceIOR: 1.35, iridescenceThicknessRange: [200, 700], side: THREE.DoubleSide, depthWrite: false });
+    const pr = at(new THREE.Mesh(new THREE.CylinderGeometry(.068, .068, .2, 3, 1), glassM), 0, .118, 0); pr.rotation.y = .4; pr.userData.noCast = true; pr.renderOrder = 2; g.add(pr);
+    pr.add(new THREE.LineSegments(new THREE.EdgesGeometry(pr.geometry), new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: .75 })));
+    const sheet = new THREE.Mesh(new THREE.PlaneGeometry(.08, .18), new THREE.MeshBasicMaterial({ map: TX.rainbow, transparent: true, opacity: .45, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })); sheet.rotation.y = .5; sheet.renderOrder = 3; pr.add(sheet);
+    const fan = at(new THREE.Mesh(new THREE.PlaneGeometry(.38, .16), new THREE.MeshBasicMaterial({ map: TX.fan, transparent: true, opacity: .5, blending: THREE.AdditiveBlending, depthWrite: false })), .2, .004, .03); fan.rotation.x = -Math.PI / 2; fan.rotation.z = -.25; g.add(fan);
+    PBR_ONLY.push(sheet, fan); props.prism = { group: g, sheet, fan }; addProxy('prism', g, 0, .12, 0, .2, .26, .2);
+  }
+  for (const k in PROPS) { props[k].group.position.set(PROPS[k].home[0], devY, PROPS[k].home[1]); if (PROPS[k].extra) { props[k].group.visible = false; props[k].group.scale.setScalar(.001); } }
 
   // shadows + material registry
   const meshes = [];
@@ -461,7 +518,7 @@ const CLAY = new THREE.MeshStandardMaterial({ color: 0xe6e2dc, roughness: .88, m
 const WIRE = new THREE.MeshStandardMaterial({ color: 0x2a8fb0, emissive: 0x0b3946, roughness: .6, wireframe: true });
 let matMode = 'pbr';
 const allModelMeshes = () => real.meshes.concat(mirror.meshes, assemblyMeshes);
-function applyMat(mode) { matMode = mode; const m = mode === 'clay' ? CLAY : mode === 'wire' ? WIRE : null; for (const o of allModelMeshes()) o.material = m || o.userData.pbr; }
+function applyMat(mode) { matMode = mode; const m = mode === 'clay' ? CLAY : mode === 'wire' ? WIRE : null; for (const o of allModelMeshes()) o.material = m || o.userData.pbr; for (const o of PBR_ONLY) o.visible = mode === 'pbr'; }
 
 /* ---------- main camera & controls ---------- */
 const camera = new THREE.PerspectiveCamera(45, 1, .1, 80);
@@ -534,7 +591,7 @@ function syncDim() { const v = Math.round(mirror.things.lamp.level * 100); dimEl
 const SZ = { lamp: 1.5, curtain: 2.4, ac: 1.8, phone: .9, laptop: 1.3, tablet: 1.1, speaker: 1.1 };
 const devSt = { phone: 'idle', laptop: 'idle', tablet: 'idle' };
 const ST_TXT = { syncing: '同步中', done: '已同步', skip: '已跳过' };
-const stats = { ringMirror: 0, ringReal: 0, beams: 0, drags: 0, twists: 0, snaps: 0, mirrorSwitches: 0, matSwitches: 0, splitFrames: 0 };
+const stats = { ringMirror: 0, ringReal: 0, beams: 0, drags: 0, twists: 0, snaps: 0, mirrorSwitches: 0, matSwitches: 0, splitFrames: 0, adds: 0, removes: 0, recEvents: 0, playLoops: 0, replayed: 0 };
 const mflash = {};
 function restart(el, cls) { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
 function paintSt(k) { const p = document.querySelector('.pill[data-pill=' + k + ']'); const st = devSt[k]; p.dataset.st = (st === 'idle' && !recv[k]) ? 'off' : st; p.querySelector('b').textContent = st === 'idle' ? (recv[k] ? '待命' : '未勾选') : ST_TXT[st]; return p; }
@@ -545,7 +602,7 @@ function toast(msg, ms = 3200) { toastEl.textContent = msg; toastEl.classList.ad
 const RCOL = { lamp: 0xffd27a, speaker: 0xd2a6ff };
 function realRing(k) { const p = real.things[k].pos(); const c = RCOL[k] || 0x9ff3ff; spawnRing(p, c, SZ[k], .8); spawnRing(p, 0xffffff, SZ[k] * 1.7, .95, .14); stats.ringReal++; }
 function trigger(key, uv, opts = {}) {
-  if (busy[key] || !mirror.things[key]) return false; busy[key] = true; hintOn = false;
+  if ((busy[key] && !opts.force) || !mirror.things[key]) return false; busy[key] = true; hintOn = false;
   const m = mirror.things[key], r = real.things[key]; const isDev = DEVS.includes(key);
   let level = null, next;
   if (key === 'lamp') { level = opts.level != null ? opts.level : (opts.to != null ? (opts.to ? 1 : 0) : (m.state ? 0 : 1)); next = level > 0; }
@@ -554,6 +611,7 @@ function trigger(key, uv, opts = {}) {
   const sel = Object.keys(recv).filter((k) => recv[k]);
   const selTxt = sel.length ? sel.map((k) => NAMES[k]).join('、') : '无';
   const receivesSelf = !isDev || recv[key];
+  recPush({ type: 'trigger', key, uv: uv ? [uv.x, uv.y] : null, o: key === 'lamp' ? { level } : { to: next } });
   // immediate feedback: per-device status + mirror-side ripple/highlight
   for (const k of DEVS) setSt(k, recv[k] ? 'syncing' : 'skip');
   const from = mirrorPointWorld(m);
@@ -609,26 +667,26 @@ function mirrorRayAt(cx, cy) { // returns raycaster set up inside the mirror wor
 }
 function pickMirror(clientX, clientY) {
   const r0 = mirrorRayAt(clientX, clientY); if (!r0) return null;
-  const h = ray.intersectObjects(mirror.proxies, false)[0]; if (!h) return null;
+  const h = ray.intersectObjects(mirror.proxies, false).find((x) => { const s = PS[x.object.userData.key]; return !s || (s.on && !s.toggling); }); if (!h) return null;
   const key = h.object.userData.key; let uv = new THREE.Vector2(.5, .5);
   if (mirror.things[key] && mirror.things[key].screen) { const sm = mirror.things[key].screen.mesh; const hs = ray.intersectObject(sm, false)[0]; if (hs && hs.uv) uv = hs.uv.clone(); else uv = new THREE.Vector2(.5 + (Math.random() - .5) * .3, .5 + (Math.random() - .5) * .3); }
   return { key, uv, pt: r0.pt || mirrorPointWorld(mirror.things[key] || { pos: () => mirror.props[key].group.getWorldPosition(new THREE.Vector3()) }) };
 }
 
 /* ---------- movable props: drag / rotate, dashed trajectory, spring snap ---------- */
-const PS = {}; for (const k in PROPS) { const [x, z] = PROPS[k].home; PS[k] = { mx: x, mz: z, tx: x, tz: z, lx: x, lz: z, rx: x, rz: z, vx: 0, vz: 0, mAng: 0, tAng: 0, rAng: 0, vAng: 0, lift: 0, dragging: false, releasing: false, rel: null, overshoot: 0, moves: 0, twists: 0, trail: [] }; }
+const PS = {}; for (const k in PROPS) { const [x, z] = PROPS[k].home; PS[k] = { mx: x, mz: z, tx: x, tz: z, lx: x, lz: z, rx: x, rz: z, vx: 0, vz: 0, mAng: 0, tAng: 0, rAng: 0, vAng: 0, lift: 0, dragging: false, releasing: false, rel: null, overshoot: 0, moves: 0, twists: 0, trail: [], on: !PROPS[k].extra, ms: PROPS[k].extra ? 0 : 1, rs: PROPS[k].extra ? 0 : 1, mT: PROPS[k].extra ? 0 : 1, rT: PROPS[k].extra ? 0 : 1, toggling: false, toggleSeq: 0 }; }
 const GRID = .15;
 function freeCell(k, x, z, avoidCurrent) {
   const r = PROPS[k].r; let best = null, bd = 1e9;
   for (let i = -13; i <= 13; i++) for (let j = -3; j <= 3; j++) { const cx = i * GRID, cz = j * GRID;
     if (Math.abs(cx) > 2.0 || Math.abs(cz) > .47) continue;
     if (FOOT.some(([fx, fz, fw, fd]) => Math.abs(cx - fx) < fw + r && Math.abs(cz - fz) < fd + r)) continue;
-    if (Object.keys(PS).some((o) => o !== k && Math.abs(cx - PS[o].tx) < r + PROPS[o].r && Math.abs(cz - PS[o].tz) < r + PROPS[o].r)) continue;
+    if (Object.keys(PS).some((o) => o !== k && PS[o].on !== false && Math.abs(cx - PS[o].tx) < r + PROPS[o].r && Math.abs(cz - PS[o].tz) < r + PROPS[o].r)) continue;
     if (avoidCurrent && Math.hypot(cx - PS[k].tx, cz - PS[k].tz) < .05) continue;
     const d = Math.hypot(cx - x, cz - z); if (d < bd) { bd = d; best = [cx, cz]; } }
   return best || [PS[k].tx, PS[k].tz];
 }
-const propBusy = (k) => PS[k].dragging || PS[k].releasing || !!demo && demo.k === k;
+const propBusy = (k) => PS[k].dragging || PS[k].releasing || PS[k].toggling || !!demo && demo.k === k;
 const anyPropBusy = () => Object.keys(PS).some(propBusy);
 // dashed link (real room): glass point -> real prop; snap marker on the real desk
 const LINK_N = 32;
@@ -646,15 +704,16 @@ const marker = mkMarker(0x7fe8ff); real.desk.add(marker); const mMarker = mkMark
 let fx = { link: 0, linkKey: null }; let demo = null; let drag = null;
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _m = new THREE.Vector3(), _q = new THREE.Vector3();
 function propWorld(w, k) { return w.props[k].group.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(0, .12, 0)); }
-function startMove(k, how) { const s = PS[k]; s.dragging = true; s.releasing = false; s.trail = [[s.mx, s.mz]]; fx.linkKey = k; fx.link = 1; s.moves++; stats.drags++;
+function startMove(k, how) { const s = PS[k]; s.dragging = true; s.releasing = false; s.trail = [[s.mx, s.mz]]; fx.linkKey = k; fx.link = 1; s.moves++; stats.drags++; recPush({ type: 'start', k, x: s.mx, z: s.mz });
   for (const d of DEVS) setSt(d, recv[d] ? 'syncing' : 'skip');
   caption('① 镜子里的' + PROPS[k].name + '正在被' + how + '<small>虚线把镜中位置连到现实；圆环是现实桌面上将要吸附的格位</small>', 1); shadowDirty = 2; }
 function moveTo(k, x, z) { const s = PS[k]; s.mx = clamp(x, -2.0, 2.0); s.mz = clamp(z, -.5, .5); const last = s.trail[s.trail.length - 1]; if (!last || Math.hypot(last[0] - s.mx, last[1] - s.mz) > .02) { s.trail.push([s.mx, s.mz]); if (s.trail.length > 96) s.trail.shift(); }
-  const c = freeCell(k, s.mx, s.mz); s.px = c[0]; s.pz = c[1]; }
-function release(k) { const s = PS[k]; const c = freeCell(k, s.mx, s.mz); s.tx = c[0]; s.tz = c[1]; s.dragging = false; s.releasing = true; s.overshoot = 0; s.rel = { x: s.rx - s.tx, z: s.rz - s.tz, a: s.rAng - s.tAng };
-  caption('② 松手：现实里的' + PROPS[k].name + '弹性吸附到最近的空格位<small>' + (reduced ? '已开启「减少动态效果」：直接平稳落位，不回弹' : '弹簧回弹后落稳') + ' · 概念示意</small>', 2); }
-function twist(k) { const s = PS[k]; if (propBusy(k)) return false; s.twists++; stats.twists++; s.tAng += Math.PI / 2; s.releasing = true; s.overshoot = 0; s.rel = { x: 0, z: 0, a: s.rAng - s.tAng }; s.twistDelay = reduced ? .05 : .45; fx.linkKey = k; fx.link = 1; s.trail = [];
-  for (const d of DEVS) setSt(d, recv[d] ? 'syncing' : 'skip'); caption('① 镜子里的魔方顶层转了 90°<small>现实里的魔方随后同步转动并弹性对齐</small>', 1); shadowDirty = 2; return true; }
+  const c = freeCell(k, s.mx, s.mz); s.px = c[0]; s.pz = c[1];
+  if (REC.recording && !replaying && (REC.lastPos[k] == null || time - REC.lastPos[k] >= .045)) { REC.lastPos[k] = time; recPush({ type: 'pos', k, x: s.mx, z: s.mz }); } }
+function release(k) { const s = PS[k]; recPush({ type: 'pos', k, x: s.mx, z: s.mz }); recPush({ type: 'release', k }); const c = freeCell(k, s.mx, s.mz); s.tx = c[0]; s.tz = c[1]; s.dragging = false; s.releasing = true; s.overshoot = 0; s.rel = { x: s.rx - s.tx, z: s.rz - s.tz, a: s.rAng - s.tAng };
+  caption('② 松手：现实里的' + PROPS[k].name + '弹性吸附到最近的空格位<small>' + (reduced ? '已开启「减少动态效果」：直接平稳落位，不回弹' : '弹簧回弹后落稳') + ' · 概念示意</small>', 2); syncBeam(k); }
+function twist(k, force) { const s = PS[k]; if (propBusy(k) && !force) return false; recPush({ type: 'twist', k }); s.twists++; stats.twists++; s.tAng += Math.PI / 2; s.releasing = true; s.overshoot = 0; s.rel = { x: 0, z: 0, a: s.rAng - s.tAng }; s.twistDelay = reduced ? .05 : .45; fx.linkKey = k; fx.link = 1; s.trail = [];
+  for (const d of DEVS) setSt(d, recv[d] ? 'syncing' : 'skip'); caption('① 镜子里的魔方顶层转了 90°<small>现实里的魔方随后同步转动并弹性对齐</small>', 1); shadowDirty = 2; syncBeam(k); return true; }
 function onSettled(k) { const s = PS[k]; const sel = DEVS.filter((d) => recv[d]); for (const d of DEVS) setSt(d, recv[d] ? 'done' : 'skip');
   for (const d of sel) { real.things[d].tap(new THREE.Vector2(.5, .5)); }
   const p = propWorld(real, k); spawnRing(p, 0x9ff3ff, .7, .8); stats.ringReal++; stats.snaps++;
@@ -662,15 +721,15 @@ function onSettled(k) { const s = PS[k]; const sel = DEVS.filter((d) => recv[d])
   toast('镜中' + PROPS[k].name + ' → 现实' + PROPS[k].name + what + ' · 已同步：' + (sel.length ? sel.map((d) => NAMES[d]).join('、') : '无'));
   caption('③ 现实里的' + PROPS[k].name + what + '<small>设备同步：' + (sel.length ? sel.map((d) => NAMES[d]).join('、') : '没有选中设备') + ' · 概念示意</small>', 3); }
 function runDemo(act) {
-  const k = act === 'moveCup' ? 'cup' : act === 'moveFrame' ? 'frame' : 'cube';
+  const k = MOVE_ACT[act] || 'cube'; if (PROPS[k].extra && !(PS[k].on && PS[k].mT > 0)) { toast('先在「布景」里把' + PROPS[k].name + '摆上桌', 2000); return false; }
   if (propBusy(k)) { toast('上一次同步还没完成，稍等一下', 1800); return false; }
   if (intro.active) endIntro();
   if (act === 'rotateCube') { PS.cube.lastAction = 'twist'; return twist('cube'); }
-  const s = PS[k]; const want = k === 'cube' ? (s.tx < 0 ? [-.15, .3] : [-1.65, .3]) : k === 'cup' ? (s.tx > -.3 ? [-1.2, .3] : [.15, .3]) : (s.tz < 0 ? [1.05, .3] : [1.35, -.45]);
+  const s = PS[k]; const want = k === 'cube' ? (s.tx < 0 ? [-.15, .3] : [-1.65, .3]) : PROPS[k].extra ? [s.tx > .2 ? s.tx - 1.2 : s.tx + 1.2, s.tz >= .3 ? .15 : .45] : k === 'cup' ? (s.tx > -.3 ? [-1.2, .3] : [.15, .3]) : (s.tz < 0 ? [1.05, .3] : [1.35, -.45]);
   const to = freeCell(k, want[0], want[1], true); s.lastAction = 'move';
   demo = { k, t: 0, dur: reduced ? .6 : 1.5, from: [s.mx, s.mz], to }; startMove(k, '拖动'); return true;
 }
-function resetProps() { demo = null; drag = null; for (const k in PS) { const [x, z] = PROPS[k].home; Object.assign(PS[k], { mx: x, mz: z, tx: x, tz: z, rx: x, rz: z, vx: 0, vz: 0, mAng: 0, tAng: 0, rAng: 0, vAng: 0, lift: 0, dragging: false, releasing: false, trail: [] }); } fx.link = 0; shadowDirty = 3; }
+function resetProps() { demo = null; drag = null; for (const k in PS) { const [x, z] = PROPS[k].home; Object.assign(PS[k], { mx: x, mz: z, tx: x, tz: z, rx: x, rz: z, vx: 0, vz: 0, mAng: 0, tAng: 0, rAng: 0, vAng: 0, lift: 0, dragging: false, releasing: false, trail: [], on: !PROPS[k].extra, mT: PROPS[k].extra ? 0 : 1, rT: PROPS[k].extra ? 0 : 1, toggling: false, toggleSeq: (PS[k].toggleSeq || 0) + 1 }); } stageUi(); fx.link = 0; shadowDirty = 3; }
 const SPK = 110, SPC = 8.5;
 function updateProps(dt) {
   if (demo) { demo.t += dt / demo.dur; const T = ease(clamp(demo.t)); const x = lerp(demo.from[0], demo.to[0], T), z = lerp(demo.from[1], demo.to[1], T) + Math.sin(T * Math.PI) * -.12; moveTo(demo.k, x, z); if (demo.t >= 1) { moveTo(demo.k, demo.to[0], demo.to[1]); const k = demo.k; demo = null; release(k); } }
@@ -688,6 +747,7 @@ function updateProps(dt) {
     if (s.dragging || s.releasing || Math.abs(s.lift) > .001) moving = true;
     const mp = mirror.props[k], rp = real.props[k];
     mp.group.position.set(s.mx, devY + s.lift, s.mz); rp.group.position.set(s.rx, devY + s.lift * .6, s.rz);
+    if (PROPS[k].extra && animExtra(k, s, mp, rp, dt)) moving = true;
     if (mp.layer) { mp.layer.rotation.y = s.mAng; rp.layer.rotation.y = s.rAng; }
     for (const w of [mirror, real]) if (w.props[k].steam) w.props[k].steam.forEach((sp, i) => { const ph = reduced ? .35 + i * .2 : (time * .35 + i / 3) % 1; sp.position.y = .2 + ph * .22; sp.position.x = (i - 1) * .022 + (reduced ? 0 : Math.sin(time * 1.3 + i * 2) * .012); sp.material.opacity = (reduced ? .22 : Math.sin(ph * Math.PI) * .38) * (night ? .7 : 1); });
   }
@@ -714,7 +774,7 @@ const _plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -devY), _hit = new TH
 function deskPointAt(cx, cy) { const r0 = mirrorRayAt(cx, cy); if (!r0) return null; if (!ray.ray.intersectPlane(_plane, _hit)) return null; return mirror.desk.worldToLocal(_hit.clone()); }
 canvas.addEventListener('pointerdown', (e) => { // capture: runs before OrbitControls
   if (intro.active) endIntro();
-  const p = pickMirror(e.clientX, e.clientY); if (!p || !PROPS[p.key] || propBusy(p.key)) return;
+  const p = pickMirror(e.clientX, e.clientY); if (!p || !PROPS[p.key] || propBusy(p.key)) return; if (REC.playing) { toast('回放中：先暂停回放，再在镜子里拖动', 1800); return; }
   e.stopImmediatePropagation(); tipEl.classList.remove('show'); controls.enabled = false;
   drag = { k: p.key, id: e.pointerId, x0: e.clientX, y0: e.clientY, moved: false }; try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
 }, { capture: true });
@@ -729,8 +789,8 @@ addEventListener('pointerup', (e) => { isDragging = false; if (!down) return; co
 canvas.addEventListener('pointermove', (e) => { if (isDragging || drag || e.pointerType === 'touch') return; const p = pickMirror(e.clientX, e.clientY); setHover(p ? p.key : null, e); });
 canvas.addEventListener('pointerleave', () => setHover(null));
 /* ---------- UI wiring ---------- */
-function chipSync() { document.querySelectorAll('.chip').forEach((b) => b.setAttribute('aria-pressed', recv[b.dataset.dev])); refreshIdle(); }
-document.querySelectorAll('.chip').forEach((b) => b.addEventListener('click', () => { const k = b.dataset.dev; recv[k] = !recv[k]; setSt(k, 'idle'); chipSync(); const sel = Object.keys(recv).filter((x) => recv[x]).map((x) => NAMES[x]); caption(`现在接收镜中操作的设备：${sel.length ? sel.join('、') : '无'}<small>没选中的设备，不会收到同步</small>`, 0); }));
+function chipSync() { document.querySelectorAll('.chip[data-dev]').forEach((b) => b.setAttribute('aria-pressed', recv[b.dataset.dev])); refreshIdle(); }
+document.querySelectorAll('.chip[data-dev]').forEach((b) => b.addEventListener('click', () => { const k = b.dataset.dev; recv[k] = !recv[k]; setSt(k, 'idle'); chipSync(); const sel = Object.keys(recv).filter((x) => recv[x]).map((x) => NAMES[x]); caption(`现在接收镜中操作的设备：${sel.length ? sel.join('、') : '无'}<small>没选中的设备，不会收到同步</small>`, 0); }));
 chipSync();
 document.querySelectorAll('.q[data-q]').forEach((b) => b.addEventListener('click', () => { const k = b.dataset.q; trigger(k, new THREE.Vector2(.3 + Math.random() * .4, .3 + Math.random() * .4)); }));
 dimEl.addEventListener('input', () => { dimV.textContent = dimEl.value + '%'; });
@@ -781,6 +841,7 @@ document.querySelectorAll('[data-prop]').forEach((b) => b.addEventListener('clic
 /* reset */
 function clearRun() { for (const r of rings) { r.on = false; r.s.visible = false; } for (const b of beams) { b.used = false; b.m.visible = false; } timers.length = 0; for (const p of pulses) p.sprites.forEach((s) => { s.visible = false; s.userData.used = false; s.material.opacity = 0; }); pulses.length = 0; busy = {}; }
 function resetStates() {
+  if (REC.recording) recStop(true); if (REC.playing || REC.paused) recStopPlay();
   clearRun();
   for (const w of [real, mirror]) for (const k in w.things) { const t = w.things[k]; t.state = false; if ('level' in t) t.level = 0; if (t.screen) { Object.keys(t.screen.T).forEach((x) => { t.screen.T[x] = 0; }); t.screen.ripples.length = 0; } }
   syncDim(); for (const k of DEVS) devSt[k] = 'idle'; refreshIdle(); resetProps();
@@ -853,8 +914,141 @@ document.querySelectorAll('[data-guide]').forEach((b) => b.addEventListener('cli
   if (g === '3') { setTab('op'); caption('在下面「同步到」里点手机、电脑、平板，选中的设备才会收到同步。', 0); }
   if (g === '4') setTab('scene');
   if (g === '5') { setTab('model'); runDemo('dragCube'); }
+  if (g === '6') { setTab('rec'); recDemo(); }
 }));
 
+
+
+/* ======================================================================
+   v3.1 自由布景工坊 + 镜内动作录制与循环回放（纯概念演示，不连接硬件）
+   ====================================================================== */
+const EXTRA = Object.keys(PROPS).filter((k) => PROPS[k].extra);
+function stageUi() { document.querySelectorAll('[data-stage]').forEach((b) => { const s = PS[b.dataset.stage]; b.setAttribute('aria-pressed', !!(s && s.on && s.mT > 0)); }); }
+function selNames() { const sel = DEVS.filter((d) => recv[d]); return sel.length ? sel.map((d) => NAMES[d]).join('、') : '无'; }
+function syncBeam(k) { const a = glassPoint(propWorld(mirror, k)); spawnRing(a, 0xffd9a0, .8, .7); stats.ringMirror++; mflash[k] = 1; const b = real.desk.localToWorld(new THREE.Vector3(PS[k].tx, devY + .12, PS[k].tz)); spawnPulse(a, b, 0xffb454, 1, null); }
+function animExtra(k, s, mp, rp, dt) { let mv = false;
+  for (const [g, key, tk] of [[mp, 'ms', 'mT'], [rp, 'rs', 'rT']]) { let v = s[key]; const T = s[tk]; if (Math.abs(v - T) > .002) { v = damp(v, T, reduced ? 22 : 9, dt); mv = true; } else v = T; s[key] = v;
+    const pop = reduced ? v : v * (1 + Math.sin(v * Math.PI) * .12 * (T > .5 ? 1 : 0)); g.group.scale.setScalar(Math.max(.001, pop)); g.group.visible = v > .01; }
+  if (k === 'clock') { const d = new Date(); const mins = d.getMinutes() + d.getSeconds() / 60; for (const w of [mp, rp]) { if (!w.group.visible) continue; w.pend.rotation.z = reduced ? 0 : Math.sin(time * Math.PI * 2 / 1.5) * .2; w.hourHand.rotation.z = -((d.getHours() % 12) + mins / 60) / 12 * Math.PI * 2; w.minHand.rotation.z = -mins / 60 * Math.PI * 2; } }
+  if (k === 'prism') for (const w of [mp, rp]) { if (!w.group.visible) continue; w.sheet.material.opacity = (reduced ? .45 : .4 + Math.sin(time * 1.7) * .14) * (night ? 1.1 : .8); w.fan.material.opacity = (reduced ? .5 : .45 + Math.sin(time * 1.1 + 1) * .1) * (night ? 1 : .75); }
+  return mv; }
+function setExtra(k, on, opts = {}) {
+  const s = PS[k]; if (!s || !PROPS[k].extra) return false; const nm = PROPS[k].name;
+  if (!opts.force) {
+    if (s.toggling || s.dragging || s.releasing || (demo && demo.k === k)) { if (!opts.quiet) toast('上一次同步还没完成，稍等一下', 1800); return false; }
+    if (s.on === on) { if (!opts.quiet) toast(on ? nm + '已经在桌上了' : nm + '不在桌上', 1600); return false; }
+  } else if (s.on === on && !s.toggling && s.mT === (on ? 1 : 0)) return false;
+  if (intro.active) endIntro();
+  if (demo && demo.k === k) demo = null; if (drag && drag.k === k) drag = null;
+  recPush({ type: 'toggle', k, on });
+  const seq = ++s.toggleSeq; s.toggling = true; s.dragging = false; s.releasing = false; s.rel = null;
+  if (on) { s.on = true; const c = freeCell(k, PROPS[k].home[0], PROPS[k].home[1]); Object.assign(s, { mx: c[0], mz: c[1], tx: c[0], tz: c[1], rx: c[0], rz: c[1], vx: 0, vz: 0, mAng: 0, tAng: 0, rAng: 0, vAng: 0, lift: 0, trail: [] }); s.mT = 1; }
+  else s.mT = 0;
+  for (const d of DEVS) setSt(d, recv[d] ? 'syncing' : 'skip');
+  mirror.props[k].group.position.set(s.mx, devY, s.mz); mirror.root.updateMatrixWorld(true);
+  const from = glassPoint(propWorld(mirror, k)); spawnRing(from, 0xbff6ff, .9, .75); spawnRing(from, 0xffffff, 1.6, .9, .16); stats.ringMirror++; mflash[k] = 1; shadowDirty = 3; stageUi();
+  caption('① 镜子里' + (on ? '新增了' : '移出了') + nm + '<small>现实桌面上的' + nm + (on ? '还没出现' : '还在') + '</small>', 1);
+  later(reduced ? 200 : 420, () => { if (s.toggleSeq !== seq) return;
+    caption('② 光脉冲从镜面传出，' + (on ? '把' + nm + '同步摆到现实桌面' : '通知现实桌面移出' + nm) + '<small>同步目标：现实书桌 · 设备：' + selNames() + '</small>', 2);
+    const to = real.desk.localToWorld(new THREE.Vector3(s.tx, devY + .12, s.tz));
+    spawnPulse(from, to, 0xffd27a, 1, () => { if (s.toggleSeq !== seq) return;
+      s.rT = on ? 1 : 0; s.toggling = false; if (!on) s.on = false; if (on) stats.adds++; else stats.removes++;
+      spawnRing(to, 0x9ff3ff, .8, .8); stats.ringReal++;
+      const sel = DEVS.filter((d) => recv[d]); for (const d of DEVS) setSt(d, recv[d] ? 'done' : 'skip'); for (const d of sel) real.things[d].tap(new THREE.Vector2(.5, .5));
+      toast('镜中' + (on ? '新增' : '移出') + nm + ' → 现实桌面同步' + (on ? '摆上' : '移出') + nm + ' · 已同步：' + selNames(), 2600);
+      caption('③ 现实里的' + nm + (on ? '已经摆上书桌，可以在镜子里拖动它' : '已从书桌移出') + '<small>设备同步：' + selNames() + ' · 概念示意</small>', 3); stageUi(); shadowDirty = 3; }); });
+  return true;
+}
+function stageFill(on) { const list = EXTRA.filter((k) => (PS[k].on && PS[k].mT > 0) !== on); if (!list.length) { toast(on ? '三件新道具都已经摆在桌上' : '桌上没有可移出的新道具', 1800); return false; }
+  toast((on ? '一键摆满：' : '全部移出：') + list.map((k) => PROPS[k].name).join('、'), 1800); list.forEach((k, i) => later(i * (reduced ? 350 : 750), () => setExtra(k, on, { quiet: true }))); return true; }
+
+/* ---- recorder ---- */
+const REC = { recording: false, t0: 0, events: [], snap: null, dur: 0, playing: false, paused: false, playT: 0, idx: 0, speed: 1, loops: 0, wait: 0, lastPos: {}, drags: {}, uiT: -1, demo: false };
+let replaying = false, simScale = 1;
+const ACT_TYPES = ['start', 'glide', 'twist', 'trigger', 'toggle'];
+const kf = () => REC.events.length;
+const acts = () => REC.events.filter((e) => ACT_TYPES.includes(e.type)).length;
+const spdTxt = () => REC.speed === 1 ? '1×' : '0.5× 慢动作';
+function recPush(e) { if (!REC.recording || replaying) return; e.t = time - REC.t0; REC.events.push(e); stats.recEvents++; }
+function snapState() { return { props: Object.fromEntries(Object.keys(PS).map((k) => { const s = PS[k]; return [k, { on: s.on && s.mT > 0, x: s.tx, z: s.tz, a: s.tAng }]; })),
+  things: Object.fromEntries(Object.keys(mirror.things).map((k) => [k, { m: mirror.things[k].state, r: real.things[k].state, lm: mirror.things[k].level, lr: real.things[k].level }])) }; }
+function restoreSnap(sn) { clearRun(); demo = null; drag = null;
+  for (const k in sn.props) { const s = PS[k], p = sn.props[k]; Object.assign(s, { dragging: false, releasing: false, toggling: false, rel: null, twistDelay: 0, tx: p.x, tz: p.z, tAng: p.a, trail: [] }); s.toggleSeq++;
+    if (PROPS[k].extra) { if (p.on && s.ms < .01) Object.assign(s, { mx: p.x, mz: p.z, rx: p.x, rz: p.z, mAng: p.a, rAng: p.a }); s.on = p.on; s.mT = s.rT = p.on ? 1 : 0; } }
+  for (const k in sn.things) { const t = sn.things[k]; for (const [w, st, lv] of [[mirror, t.m, t.lm], [real, t.r, t.lr]]) { const th = w.things[k]; th.state = st; if ('level' in th) th.level = lv; if (th.screen) th.screen.T.awake = st ? 1 : 0; } }
+  syncDim(); fx.link = 0; shadowDirty = 3; stageUi(); }
+function recStart() { if (REC.playing || REC.paused) recStopPlay(); if (intro.active) endIntro();
+  Object.assign(REC, { recording: true, events: [], snap: snapState(), t0: time, lastPos: {}, dur: 0, demo: false, playT: 0, loops: 0 });
+  toast('开始录制：在镜子里拖动道具、转魔方或点物体', 2400); caption('● 正在录制镜内操作<small>拖动、旋转、点击都会按时间记成关键帧 · 再点「停止录制」结束</small>', 0); recUi(); }
+function recStop(quiet) { if (!REC.recording) return false; REC.recording = false; const last = REC.events.length ? REC.events[REC.events.length - 1].t : 0;
+  REC.dur = Math.min(Math.max(time - REC.t0, last + 1.6), last + 3.5);
+  if (!REC.events.length) { REC.snap = null; REC.dur = 0; if (!quiet) toast('没有录到镜内动作，录制已取消', 2200); }
+  else if (!quiet) toast('录制完成：' + kf() + ' 个关键帧 · ' + acts() + ' 个操作 · ' + REC.dur.toFixed(1) + ' 秒', 2600);
+  recUi(); return true; }
+function recPlay(quiet) { if (!REC.events.length) { toast('还没有录制内容：先点「录制」或「示范录制」', 2200); return false; }
+  if (REC.recording) recStop(true);
+  if (REC.paused) { REC.paused = false; REC.playing = true; simScale = REC.speed; if (!quiet) toast('继续回放 · ' + spdTxt(), 1800); recUi(); return true; }
+  Object.assign(REC, { playing: true, paused: false, playT: 0, idx: 0, loops: 0, drags: {}, wait: 0 }); restoreSnap(REC.snap); simScale = REC.speed;
+  if (!quiet) toast('开始循环回放 · ' + spdTxt(), 2000);
+  caption('▶ 循环回放镜内录制<small>镜中动作按录制时间重放，现实与设备同步跟随 · ' + spdTxt() + ' · 概念示意</small>', 0); recUi(); return true; }
+function recPause() { if (!REC.playing) return false; REC.playing = false; REC.paused = true; simScale = 1; toast('回放已暂停', 1600); recUi(); return true; }
+function recStopPlay() { for (const k in REC.drags) if (PS[k].dragging) { replaying = true; try { release(k); } finally { replaying = false; } } REC.drags = {}; REC.playing = false; REC.paused = false; REC.wait = 0; simScale = 1; recUi(); }
+function recSpeed(v) { REC.speed = v; if (REC.playing) simScale = v; toast(v === 1 ? '回放速度：1× 正常' : '回放速度：0.5× 慢动作', 1800); recUi(); }
+function recClear() { recStopPlay(); Object.assign(REC, { recording: false, events: [], snap: null, dur: 0, playT: 0, loops: 0, demo: false }); toast('录制已清空', 1600); recUi(); }
+function recDemo() { if (REC.recording) recStop(true); recStopPlay(); if (intro.active) endIntro();
+  const sn = snapState(); const ev = []; let t = .3; const P = sn.props;
+  ev.push({ t, type: 'trigger', key: 'lamp', uv: null, o: { level: sn.things.lamp.lm > 0 ? 0 : 1 } }); t += 1.1;
+  for (const k of ['prism', 'clock']) if (!P[k].on) { ev.push({ t, type: 'toggle', k, on: true }); t += 1.4; }
+  const gl = (k, to) => { ev.push({ t, type: 'glide', k, to, dur: 1.6 }); ev.push({ t: t + 1.6, type: 'release', k }); t += 2.6; };
+  gl('prism', [P.prism.on && P.prism.x < .5 ? 1.65 : -.15, .45]);
+  ev.push({ t, type: 'twist', k: 'cube' }); t += 1.6;
+  gl('clock', [P.clock.on && P.clock.x > -.5 ? -1.2 : .3, .3]);
+  ev.push({ t, type: 'trigger', key: 'curtain', uv: null, o: { to: !sn.things.curtain.m } }); t += .4;
+  Object.assign(REC, { events: ev, snap: sn, dur: t + 2.2, demo: true }); recPlay(true);
+  toast('示范录制已生成：' + kf() + ' 个关键帧 · ' + acts() + ' 个操作，开始 ' + spdTxt() + ' 循环回放', 2600); recUi(); return true; }
+function recFire(e, i) {
+  if (e.type === 'start' || e.type === 'glide') { const k = e.k, s = PS[k]; if (demo && demo.k === k) demo = null; if (PROPS[k].extra && !s.on) return;
+    let samples;
+    if (e.type === 'start') { samples = [[e.t, e.x, e.z]]; for (let j = i + 1; j < REC.events.length; j++) { const f = REC.events[j]; if (f.k !== k) continue; if (f.type === 'pos') samples.push([f.t, f.x, f.z]); if (f.type === 'release') break; } s.mx = e.x; s.mz = e.z; }
+    else { samples = []; const x0 = s.mx, z0 = s.mz, N = 14; for (let j = 0; j <= N; j++) { const u = j / N, w = ease(u); samples.push([e.t + e.dur * u, lerp(x0, e.to[0], w), lerp(z0, e.to[1], w) - Math.sin(u * Math.PI) * .1]); } }
+    s.releasing = false; s.lastAction = 'move'; REC.drags[k] = { s: samples, i: 0 }; startMove(k, '回放拖动'); stats.replayed++; return; }
+  if (e.type === 'release') { const d = REC.drags[e.k]; if (d) { const L = d.s[d.s.length - 1]; moveTo(e.k, L[1], L[2]); delete REC.drags[e.k]; } if (PS[e.k].dragging) release(e.k); return; }
+  if (e.type === 'twist') { PS[e.k].lastAction = 'twist'; twist(e.k, true); stats.replayed++; return; }
+  if (e.type === 'trigger') { trigger(e.key, e.uv ? new THREE.Vector2(e.uv[0], e.uv[1]) : null, { ...e.o, force: true }); stats.replayed++; return; }
+  if (e.type === 'toggle') { setExtra(e.k, e.on, { force: true, quiet: true }); stats.replayed++; }
+}
+function recUpdate(dt) {
+  if (REC.recording) { if (time - REC.t0 > 45) recStop(); else recBadge(); return; }
+  if (!REC.playing) return;
+  if (REC.wait > 0) { REC.wait -= dt; if (REC.wait <= 0) { REC.loops++; stats.playLoops++; restoreSnap(REC.snap); REC.playT = 0; REC.idx = 0; REC.drags = {}; caption('↻ 回到录制起点，开始第 ' + (REC.loops + 1) + ' 遍循环回放<small>回放速度 ' + spdTxt() + ' · 概念示意</small>', 0); } recBadge(); return; }
+  REC.playT += dt; replaying = true;
+  try {
+    const ev = REC.events; while (REC.idx < ev.length && ev[REC.idx].t <= REC.playT) { recFire(ev[REC.idx], REC.idx); REC.idx++; }
+    for (const k in REC.drags) { const d = REC.drags[k], S = d.s; while (d.i < S.length - 1 && S[d.i + 1][0] <= REC.playT) d.i++; const a = S[d.i], b = S[Math.min(d.i + 1, S.length - 1)]; const u = b[0] > a[0] ? clamp((REC.playT - a[0]) / (b[0] - a[0])) : 1; if (PS[k].dragging) moveTo(k, lerp(a[1], b[1], u), lerp(a[2], b[2], u)); }
+  } finally { replaying = false; }
+  if (REC.idx >= REC.events.length && REC.playT >= REC.dur) REC.wait = reduced ? .5 : 1.0;
+  recBadge();
+}
+const badgeEl = $('#recBadge'), badgeTxt = $('#recTxt'), badgeProg = $('#recBadge .prog b'), badgeBtn = $('#recQuick');
+function recUi() {
+  const rb = $('[data-rec=record]'), pb = $('[data-rec=play]');
+  rb.setAttribute('aria-pressed', REC.recording); rb.textContent = REC.recording ? '■ 停止录制' : '● 录制';
+  pb.setAttribute('aria-pressed', REC.playing); pb.textContent = REC.playing ? '‖ 暂停' : (REC.paused ? '▶ 继续回放' : '▶ 循环回放');
+  document.querySelectorAll('[data-speed]').forEach((b) => b.setAttribute('aria-pressed', +b.dataset.speed === REC.speed));
+  $('#recInfo').textContent = REC.recording ? '正在录制：在镜子里拖动道具、转魔方或点物体，都会记成关键帧。' : REC.events.length ? '已录 ' + kf() + ' 个关键帧 · ' + acts() + ' 个操作 · 时长 ' + REC.dur.toFixed(1) + ' 秒' + (REC.demo ? '（示范录制）' : '') + '。' : '还没有录制。点「录制」后在镜子里拖动、旋转或点物体；或点「示范录制」直接看回放。';
+  recBadge(true); }
+function recBadge(force) {
+  if (!force && Math.abs(time - REC.uiT) < .15) return; REC.uiT = time;
+  const st = REC.recording ? 'rec' : REC.playing ? 'play' : REC.paused ? 'pause' : ''; badgeEl.hidden = !st; if (!st) return; badgeEl.dataset.st = st;
+  let txt, prog = 0;
+  if (st === 'rec') txt = '录制中 ' + (time - REC.t0).toFixed(1) + 's · ' + kf() + ' 个关键帧 · ' + acts() + ' 个操作';
+  else { prog = REC.wait > 0 ? 1 : clamp(REC.playT / Math.max(REC.dur, .01)); txt = (st === 'play' ? '回放中 · ' : '已暂停 · ') + spdTxt() + ' · ' + Math.min(REC.playT, REC.dur).toFixed(1) + '/' + REC.dur.toFixed(1) + 's · 第 ' + (REC.loops + 1) + ' 遍'; }
+  badgeTxt.textContent = txt; badgeProg.style.width = (prog * 100).toFixed(1) + '%'; badgeBtn.textContent = st === 'rec' ? '■ 停止' : st === 'play' ? '‖ 暂停' : '▶ 继续'; }
+badgeBtn.addEventListener('click', () => { if (REC.recording) recStop(); else if (REC.playing) recPause(); else if (REC.paused) recPlay(); });
+document.querySelectorAll('[data-rec]').forEach((b) => b.addEventListener('click', () => { const a = b.dataset.rec; if (a === 'record') { if (REC.recording) recStop(); else recStart(); } if (a === 'play') { if (REC.playing) recPause(); else recPlay(); } if (a === 'clear') recClear(); if (a === 'demo') recDemo(); }));
+document.querySelectorAll('[data-speed]').forEach((b) => b.addEventListener('click', () => recSpeed(+b.dataset.speed)));
+document.querySelectorAll('[data-stage]').forEach((b) => b.addEventListener('click', () => { const k = b.dataset.stage; setExtra(k, !(PS[k].on && PS[k].mT > 0)); }));
+document.querySelectorAll('[data-stage-act]').forEach((b) => b.addEventListener('click', () => { const a = b.dataset.stageAct; if (a === 'fill') stageFill(true); else if (a === 'clear') stageFill(false); else runDemo(a); }));
 
 /* ---------- loop ---------- */
 const clock = new THREE.Clock(); let time = 0, frames = 0, fpsT = 0, fps = 0;
@@ -869,7 +1063,7 @@ function renderAll() {
 }
 function frame() {
   requestAnimationFrame(frame);
-  const dt = Math.min(clock.getDelta(), .05 * (window.__timeScale || 1)); time += dt;
+  const dt = Math.min(clock.getDelta(), .05 * (window.__timeScale || 1)) * simScale; time += dt; recUpdate(dt);
   for (let i = timers.length - 1; i >= 0; i--) { timers[i].t -= dt; if (timers[i].t <= 0) { const f = timers[i].fn; timers.splice(i, 1); f(); } }
   if (intro.active) { intro.t += dt; const k = ease(clamp(intro.t / intro.dur)); camera.position.lerpVectors(intro.from, home.pos, k); camera.lookAt(home.tgt); if (intro.t >= intro.dur) endIntro(); }
   else if (flyTo) { flyTo.t += dt; const k = ease(clamp(flyTo.t / flyTo.dur)); camera.position.lerpVectors(flyTo.p0, flyTo.p1, k); controls.target.lerpVectors(flyTo.t0, flyTo.t1, k); if (flyTo.t >= flyTo.dur) flyTo = null; controls.update(); }
@@ -888,6 +1082,7 @@ function frame() {
 }
 $('#loading').classList.add('hide'); setTimeout(() => { $('#loading').style.display = 'none'; }, 900);
 setTimeout(() => { hintOn = true; }, reduced ? 200 : intro.dur * 1000 + 300);
+recUi(); stageUi();
 frame();
 
 /* test hooks (read-only helpers, no network) */
@@ -916,4 +1111,14 @@ window.__mirrorDemo = {
   introActive: () => intro.active,
   skipIntro: () => endIntro(),
   setRecv: (k, v) => { recv[k] = v; chipSync(); },
+
+  stage: () => Object.fromEntries(EXTRA.map((k) => { const s = PS[k], mg = mirror.props[k].group, rg = real.props[k].group; const cnt = (g) => { let n = 0; g.traverse((o) => { if (o.isMesh && !o.userData.proxy) n++; }); return n; }; const mw = mg.getWorldPosition(new THREE.Vector3()), rw = rg.getWorldPosition(new THREE.Vector3());
+    return [k, { on: s.on, toggling: !!s.toggling, mirrorVisible: mg.visible, realVisible: rg.visible, mirrorScale: r3(s.ms), realScale: r3(s.rs), meshes: { mirror: cnt(mg), real: cnt(rg) }, mirror: { x: r3(mw.x), z: r3(mw.z) }, real: { x: r3(rw.x), z: r3(rw.z) }, extra: k === 'clock' ? { pend: r3(real.props.clock.pend.rotation.z), hand: r3(real.props.clock.minHand.rotation.z) } : k === 'prism' ? { sheet: real.props.prism.sheet.visible && mirror.props.prism.sheet.visible } : {} }]; })),
+  propMat: (k) => { const res = {}; for (const [n, w] of [['mirror', mirror], ['real', real]]) { const c = { pbr: 0, clay: 0, wire: 0 }; w.props[k].group.traverse((o) => { if (!o.isMesh || o.userData.proxy || !o.userData.pbr) return; c[o.material === CLAY ? 'clay' : o.material === WIRE ? 'wire' : 'pbr']++; }); res[n] = c; } return res; },
+  inMirror: (k) => { const p = propWorld(mirror, k).project(mcam); return Math.abs(p.x) <= 1 && Math.abs(p.y) <= 1 && p.z < 1; },
+  splitVisible: (k) => { const ok = (p) => Math.abs(p.x) <= 1 && Math.abs(p.y) <= 1 && p.z < 1; return { mirror: ok(propWorld(mirror, k).project(camL)), real: ok(propWorld(real, k).project(camR)) }; },
+  realPropScreenPos: (k) => { const p = propWorld(real, k).sub(new THREE.Vector3(0, .05, 0)).project(camera); const r = canvas.getBoundingClientRect(); return { x: (p.x + 1) / 2 * r.width + r.left, y: (1 - p.y) / 2 * r.height + r.top }; },
+  sampleAt: (pts) => { shadowDirty = 1; renderAll(); const gl = renderer.getContext(); const W = gl.drawingBufferWidth, H = gl.drawingBufferHeight; const r = canvas.getBoundingClientRect(); const sx = W / r.width, sy = H / r.height; const px = new Uint8Array(4); const out = [];
+    for (const p of pts) for (const [dx, dy] of [[0, 0], [-5, 0], [5, 0], [0, -5], [0, 5], [-4, -4], [4, 4], [-4, 4], [4, -4]]) { const x = Math.round((p.x - r.left + dx) * sx), y = Math.round(H - (p.y - r.top + dy) * sy); gl.readPixels(clamp(x, 0, W - 1), clamp(y, 0, H - 1), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); out.push(px[0], px[1], px[2]); } return out; },
+  recorder: () => ({ recording: REC.recording, playing: REC.playing, paused: REC.paused, speed: REC.speed, events: REC.events.length, keyframes: kf(), actions: acts(), types: [...new Set(REC.events.map((e) => e.type))], dur: r3(REC.dur), playT: r3(REC.playT), progress: r3(REC.dur ? clamp(REC.playT / REC.dur) : 0), loops: REC.loops, simScale, demo: REC.demo }),
 };
